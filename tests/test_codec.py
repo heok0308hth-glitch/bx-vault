@@ -1,0 +1,295 @@
+"""Tests for smscodec: the 16-byte payload, the 80-byte blob, and what a relay
+can and cannot do with it.
+
+Run directly (`python3 tests/test_codec.py`) or through tests/run_tests.py.
+"""
+from __future__ import annotations
+
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import btclib_min as B          # noqa: E402
+import smscodec as C            # noqa: E402
+
+TRIALS = 20_000
+GSM7_BASIC = set(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ ÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
+    "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
+)
+
+HEIGHT, POS, VOUT = C.EPOCH_BASE_HEIGHT + 80_415, 1_337, 3
+FUNDING_VALUE = 2_000_000
+
+
+# --------------------------------------------------------------------------- #
+# Fixtures
+# --------------------------------------------------------------------------- #
+def build_directory():
+    """A funding output owned by a phone and one recipient the relay resolves."""
+    seckey = B.sha256(b"smscodec/test/sender")
+    out_key, _ = B.taproot_tweak(B.xonly_pubkey(seckey), None)
+    funding_spk = B.p2tr_scriptpubkey(out_key)
+
+    rec_seckey = B.sha256(b"smscodec/test/recipient")
+    rec_key, _ = B.taproot_tweak(B.xonly_pubkey(rec_seckey), None)
+    rec_spk = B.p2tr_scriptpubkey(rec_key)
+
+    txid = B.sha256d(b"smscodec/test/funding")
+    directory = C.DictDirectory(
+        prevouts={(HEIGHT, POS, VOUT): (txid, B.TxOut(FUNDING_VALUE, funding_spk))},
+        recipients={9_001: rec_spk},
+    )
+    return seckey, directory, txid
+
+
+def sample_payload(**over):
+    payload = C.make_payload(confirm_height=HEIGHT, pos_in_block=POS, vout=VOUT,
+                             recipient=9_001, amount_sat=1_900_000)
+    payload.update(over)
+    return payload
+
+
+# --------------------------------------------------------------------------- #
+# Tests
+# --------------------------------------------------------------------------- #
+def test_layout_is_exactly_full():
+    total = sum(bits for _, bits in C.FIELDS)
+    assert total == 128, total
+    assert C.PAYLOAD_BYTES * 8 == total
+    assert C.BLOB_BYTES == 80
+
+
+def test_roundtrip_random():
+    rng = random.Random(17)
+    for _ in range(TRIALS):
+        payload = {name: rng.randrange(1 << bits) for name, bits in C.FIELDS}
+        payload["version"] = C.BLOB_VERSION
+        raw = C.pack(payload)
+        assert len(raw) == C.PAYLOAD_BYTES
+        assert C.unpack(raw) == payload
+
+
+def test_two_packers_agree():
+    rng = random.Random(23)
+    for _ in range(TRIALS):
+        payload = {name: rng.randrange(1 << bits) for name, bits in C.FIELDS}
+        assert C.pack(payload) == C.pack_divmod(payload)
+
+
+def test_boundaries():
+    for name, bits in C.FIELDS:
+        low = sample_payload(**{name: 0})
+        high = sample_payload(**{name: (1 << bits) - 1})
+        assert C.unpack(C.pack(low))[name] == 0
+        assert C.unpack(C.pack(high))[name] == (1 << bits) - 1
+
+
+def test_overflow_rejected_for_every_field():
+    for name, bits in C.FIELDS:
+        for bad in ((1 << bits), -1):
+            try:
+                C.pack(sample_payload(**{name: bad}))
+            except C.CodecError:
+                continue
+            raise AssertionError("%s accepted %r" % (name, bad))
+
+
+def test_neighbouring_outputs_do_not_collide():
+    """Naming the output index is what makes two payments to the same block
+    distinguishable; a layout without it cannot tell them apart."""
+    base = sample_payload()
+    seen = set()
+    for dv in (-1, 0, 1):
+        for dp in (-1, 0, 1):
+            for dh in (-1, 0, 1):
+                p = dict(base,
+                         vout=base["vout"] + dv,
+                         pos_in_block=base["pos_in_block"] + dp,
+                         height_delta=base["height_delta"] + dh)
+                raw = C.pack(p)
+                assert raw not in seen, "collision at %+d/%+d/%+d" % (dv, dp, dh)
+                seen.add(raw)
+    assert len(seen) == 27
+
+
+def test_armor_fits_one_sms():
+    seckey, directory, _txid = build_directory()
+    blob = C.sign(sample_payload(), directory, seckey)
+    text = C.armor(blob)
+    assert len(text) <= C.SMS_MAX_CHARS, len(text)
+    assert len(text) == len(C.ARMOR_PREFIX) + 107, len(text)
+    bad = sorted(set(text) - GSM7_BASIC)
+    assert not bad, bad
+    assert C.dearmor(text) == blob
+
+
+def test_dearmor_tolerates_message_wrapping():
+    seckey, directory, _txid = build_directory()
+    blob = C.sign(sample_payload(), directory, seckey)
+    text = C.armor(blob)
+    wrapped = text[:60] + "\n" + text[60:100] + " \n" + text[100:]
+    assert C.dearmor(wrapped) == blob
+
+
+def test_signed_blob_verifies_and_expands():
+    seckey, directory, _txid = build_directory()
+    payload = sample_payload()
+    blob = C.sign(payload, directory, seckey)
+    assert len(blob) == C.BLOB_BYTES
+
+    back = C.decode_text(C.armor(blob), directory)
+    assert back == payload
+
+    tx = C.build_signed_tx(blob, directory)
+    assert B.verify_p2tr(tx, 0, tx._prevouts)
+    assert tx.vsize() == 111          # 1-in/1-out P2TR key path
+    assert tx.outputs[0].value == payload["amount_sat"]
+    assert tx.txid() == C.build_signed_tx(blob, directory).txid()
+
+
+def test_every_single_bit_flip_is_rejected():
+    seckey, directory, _txid = build_directory()
+    blob = C.sign(sample_payload(), directory, seckey)
+    rejected = 0
+    for byte in range(C.BLOB_BYTES):
+        for bit in range(8):
+            mutated = bytearray(blob)
+            mutated[byte] ^= 1 << bit
+            try:
+                C.verify(bytes(mutated), directory)
+            except C.CodecError:
+                rejected += 1
+    assert rejected == C.BLOB_BYTES * 8, rejected
+
+
+def test_relay_cannot_redirect_the_payment():
+    seckey, directory, _txid = build_directory()
+    blob = C.sign(sample_payload(), directory, seckey)
+
+    attacker = B.sha256(b"smscodec/test/attacker")
+    attacker_key, _ = B.taproot_tweak(B.xonly_pubkey(attacker), None)
+    hostile = C.DictDirectory(
+        prevouts=directory.prevouts,
+        recipients={9_001: B.p2tr_scriptpubkey(attacker_key)},
+    )
+    try:
+        C.verify(blob, hostile)
+    except C.CodecError:
+        pass
+    else:
+        raise AssertionError("a swapped destination script verified")
+
+
+def test_relay_fee_floor_is_applied():
+    seckey, directory, _txid = build_directory()
+    payload = sample_payload(amount_sat=FUNDING_VALUE)      # leaves a zero fee
+    blob = C.sign(payload, directory, seckey)
+    try:
+        C.verify(blob, directory, min_feerate=1.0)
+    except C.CodecError as exc:
+        assert "relay floor" in str(exc), exc
+    else:
+        raise AssertionError("a zero-fee blob passed the relay floor")
+
+    assert C.verify(blob, directory, min_feerate=0.0) == payload
+
+
+def test_unknown_outpoint_and_recipient():
+    seckey, directory, _txid = build_directory()
+    for over in ({"pos_in_block": 1_338}, {"vout": 4}, {"recipient": 9_002},
+                 {"height_delta": 1}):
+        payload = sample_payload(**over)
+        try:
+            C.sign(payload, directory, seckey)
+        except C.CodecError:
+            continue
+        raise AssertionError("signed an unresolvable payload: %r" % over)
+
+
+def test_duplicate_payment_is_detected_by_signature():
+    seckey, directory, _txid = build_directory()
+    payload = sample_payload()
+    a = C.sign(payload, directory, seckey)
+    b = C.sign(payload, directory, seckey)
+
+    book = C.ReplayBook()
+    assert book.accept(a) is True
+    assert book.accept(a) is False
+    assert book.accept(b) is False, "deterministic signing gave a second free pass"
+
+    other = C.sign(dict(payload, amount_sat=payload["amount_sat"] - 1), directory, seckey)
+    assert book.accept(other) is True
+    assert len(book) == 2
+
+
+def test_version_is_carried_and_checked():
+    seckey, directory, _txid = build_directory()
+    payload = sample_payload(version=2)
+    blob = C.sign(payload, directory, seckey)
+    try:
+        C.verify(blob, directory)
+    except C.CodecError as exc:
+        assert "version" in str(exc), exc
+    else:
+        raise AssertionError("an unsupported version verified")
+
+
+def test_amount_above_funding_output_is_refused():
+    seckey, directory, _txid = build_directory()
+    try:
+        C.sign(sample_payload(amount_sat=FUNDING_VALUE + 1), directory, seckey)
+    except C.CodecError as exc:
+        assert "exceeds" in str(exc), exc
+    else:
+        raise AssertionError("signed more than the funding output holds")
+
+
+# --------------------------------------------------------------------------- #
+CASES = [
+    test_layout_is_exactly_full,
+    test_roundtrip_random,
+    test_two_packers_agree,
+    test_boundaries,
+    test_overflow_rejected_for_every_field,
+    test_neighbouring_outputs_do_not_collide,
+    test_armor_fits_one_sms,
+    test_dearmor_tolerates_message_wrapping,
+    test_signed_blob_verifies_and_expands,
+    test_every_single_bit_flip_is_rejected,
+    test_relay_cannot_redirect_the_payment,
+    test_relay_fee_floor_is_applied,
+    test_unknown_outpoint_and_recipient,
+    test_duplicate_payment_is_detected_by_signature,
+    test_version_is_carried_and_checked,
+    test_amount_above_funding_output_is_refused,
+]
+
+
+def run(verbose: bool = True) -> tuple[int, int]:
+    passed = failed = 0
+    for case in CASES:
+        try:
+            case()
+        except AssertionError as exc:
+            failed += 1
+            if verbose:
+                print("  FAIL  %-48s %s" % (case.__name__, exc))
+        except Exception as exc:                                # noqa: BLE001
+            failed += 1
+            if verbose:
+                print("  ERROR %-48s %r" % (case.__name__, exc))
+        else:
+            passed += 1
+            if verbose:
+                print("  ok    %s" % case.__name__)
+    return passed, failed
+
+
+if __name__ == "__main__":
+    print("tests/test_codec.py")
+    p, f = run()
+    print("%d passed, %d failed" % (p, f))
+    sys.exit(1 if f else 0)

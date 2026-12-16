@@ -1,0 +1,281 @@
+"""Tests for the vault construction: the float cap, the CSV decision, the
+signature chain, and the pinning policy model.
+
+Run directly (`python3 tests/test_vault.py`) or through tests/run_tests.py.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import btclib_min as B          # noqa: E402
+import vault_proto as V         # noqa: E402
+
+
+@contextlib.contextmanager
+def quiet():
+    """The scenario helpers print tables; tests only want the assertions."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        yield buf
+
+
+def hot_dest():
+    return B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(V.k("merchant")), None)[0])
+
+
+# --------------------------------------------------------------------------- #
+def test_deposit_never_issues_more_than_the_cap():
+    dep = V.build_deposit()
+    vouchers = V.voucher_entries(dep)
+    issued = sum(v for _, v in vouchers)
+    assert dep["cap"] == dep["note_value"] // 100
+    assert issued <= dep["cap"], (issued, dep["cap"])
+    assert issued == dep["cap"]              # this build fills it exactly
+    for _, value in vouchers:
+        assert value <= dep["cap"]
+
+
+def test_float_policy_blocks_above_the_cap():
+    pol = V.FloatPolicy(V.NOTE_VALUE)
+    pol.issue(V.NOTE_VALUE // 100)
+    for over in (1, 50_000, 1_000_000):
+        try:
+            pol.issue(over)
+        except PermissionError:
+            continue
+        raise AssertionError("issued %d past the cap" % over)
+    assert pol.spend_check(V.NOTE_VALUE // 100) is True
+    assert pol.spend_check(V.NOTE_VALUE // 100 + 1) is False
+    assert pol.spend_check(10 * V.NOTE_VALUE) is False
+
+
+def test_csv_boundary_is_exact():
+    dep = V.build_deposit()
+    note_prev = [B.TxOut(dep["note_value"], V.NOTE.spk)]
+    spend = V.spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 1_000, hot_dest())],
+                        sequence=V.D_DELAY, version=2)
+    sig = V.sign_tapscript_leaf(spend, 0, note_prev, V.KEYS.hot, V.NOTE.leaves[0])
+    spend.inputs[0].witness = V.NOTE.witness_hot(sig)
+
+    h = 800_000
+    ok, why = V.csv_ok(spend, 0, h, h + V.D_DELAY - 1)
+    assert ok is False, why
+    ok, why = V.csv_ok(spend, 0, h, h + V.D_DELAY)
+    assert ok is True, why
+    ok, why = V.csv_ok(spend, 0, h, h + V.D_DELAY + 500)
+    assert ok is True, why
+
+
+def test_cold_path_is_immediate_and_verifies():
+    dep = V.build_deposit()
+    cancel = V.build_cancel(dep, fee_sats=500)
+    assert B.verify_p2tr(cancel, 0, cancel._prevouts)
+    assert cancel.vsize() == 137
+    # the cold leaf carries no CSV at all, which is why it is the smaller
+    # script and the one that can be broadcast immediately
+    assert b"\xb2" not in V.NOTE.leaves[1]        # no OP_CSV in the leaf hash
+    assert V.leaf_cold_script(V.KEYS.pk(V.KEYS.cold)) == b"\x20" + V.KEYS.pk(V.KEYS.cold) + b"\xac"
+
+
+def test_cold_signature_survives_an_added_fee_input():
+    dep = V.build_deposit()
+    plain = V.build_cancel(dep, fee_sats=500)
+    cold_sig = plain.inputs[0].witness[0]
+
+    tower_utxo = B.TxOut(
+        20_000,
+        B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(V.KEYS.fees[0]), None)[0]),
+    )
+    bumped = V.build_cancel(dep, fee_sats=500, tower_fee_inputs=[(tower_utxo, V.KEYS.fees[0])])
+    assert bumped.inputs[0].witness[0] == cold_sig
+    assert B.verify_p2tr(bumped, 0, bumped._prevouts)
+    assert B.verify_p2tr(bumped, 1, bumped._prevouts)
+    assert bumped.vsize() > plain.vsize()
+
+
+def test_voucher_spend_has_no_delay():
+    dep = V.build_deposit()
+    vout, value = V.voucher_entries(dep)[0]
+    prev = [B.TxOut(value, V.VOUCHER_SPK)]
+    tx = V.spend_one(dep["tx"], vout, [B.TxOut(value - 300, hot_dest())],
+                     sequence=0xFFFFFFFF, version=3)
+    sig = V.sign_tapscript_leaf(tx, 0, prev, V.KEYS.hot, V.VOUCHER_LEAF)
+    tx.inputs[0].witness = [sig + b"\x01", V.VOUCHER_SCRIPT, V.VOUCHER_CTRL]
+    assert B.verify_p2tr(tx, 0, prev)
+    assert tx.vsize() == 129
+
+
+def test_sweep_moves_the_note_to_a_new_note():
+    dep = V.build_deposit()
+    note_prev = [B.TxOut(dep["note_value"], V.NOTE.spk)]
+    sweep = V.spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 300, V.NOTE.spk)],
+                        sequence=0xFFFFFFFF, version=3)
+    sig = V.sign_tapscript_leaf(sweep, 0, note_prev, V.KEYS.cold, V.NOTE.leaves[1])
+    sweep.inputs[0].witness = V.NOTE.witness_cold(sig)
+    assert B.verify_p2tr(sweep, 0, note_prev)
+    assert sweep.outputs[0].script_pubkey == V.NOTE.spk
+    assert sweep.vsize() == 137
+
+
+def test_delayed_path_cannot_win_a_fee_race():
+    """The measured sizes, and therefore the multiple the cancel would need."""
+    dep = V.build_deposit()
+    note_prev = [B.TxOut(dep["note_value"], V.NOTE.spk)]
+    theft = V.spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 1_000, hot_dest())],
+                        sequence=V.D_DELAY, version=2)
+    tsig = V.sign_tapscript_leaf(theft, 0, note_prev, V.KEYS.hot, V.NOTE.leaves[0])
+    theft.inputs[0].witness = V.NOTE.witness_hot(tsig)
+    cancel = V.build_cancel(dep, fee_sats=500)
+    f_star = theft.vsize() / cancel.vsize()
+    assert theft.vsize() == 138
+    assert cancel.vsize() == 137
+    assert 0.99 < f_star < 1.01, f_star       # the cold path is the smaller one
+    # and once the tower attaches its own input the advantage is gone
+    tower_utxo = B.TxOut(
+        20_000,
+        B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(V.KEYS.fees[0]), None)[0]),
+    )
+    bumped = V.build_cancel(dep, fee_sats=500, tower_fee_inputs=[(tower_utxo, V.KEYS.fees[0])])
+    assert bumped.vsize() / cancel.vsize() > 1.4
+
+
+def test_the_thief_chooses_his_own_shape():
+    """f* is a ratio of sizes, and the thief is not bound to the shape we assumed.
+
+    A 22-byte v0 output instead of a 43-byte P2TR one, or two notes batched into
+    one transaction, puts f* back above 1, where no fee bid wins.
+    """
+    dep = V.build_deposit()
+    note_val = dep["note_value"]
+    note_prev = [B.TxOut(note_val, V.NOTE.spk)]
+    cancel = V.build_cancel(dep, fee_sats=500)
+
+    def theft(output_spk, k):
+        prevs = [B.TxOut(note_val, V.NOTE.spk) for _ in range(k)]
+        tx = B.Tx(
+            version=2,
+            locktime=0,
+            inputs=[B.TxIn(B.sha256(b"n%d" % i), 0, b"", V.D_DELAY) for i in range(k)],
+            outputs=[B.TxOut(note_val * k - 1_000, output_spk)],
+        )
+        for i in range(k):
+            sig = V.sign_tapscript_leaf(tx, i, prevs, V.KEYS.hot, V.NOTE.leaves[0])
+            tx.inputs[i].witness = V.NOTE.witness_hot(sig)
+        tx._prevouts = prevs
+        assert all(B.verify_p2tr(tx, i, prevs) for i in range(k))
+        return tx
+
+    small = theft(V.v0_program(b"thief"), 1)
+    batched = theft(V.v0_program(b"thief"), 2)
+    assert small.vsize() == 126
+    assert batched.vsize() == 210
+    assert cancel.vsize() / small.vsize() > 1.0        # 1.087
+    assert cancel.vsize() / (batched.vsize() / 2) > 1.0  # 1.305
+
+
+def test_sighash_modes_differ():
+    dep = V.build_deposit()
+    tx = V.build_cancel(dep, fee_sats=500)
+    prevouts = tx._prevouts
+    digests = set()
+    for ht in (B.SIGHASH_DEFAULT, B.SIGHASH_ALL, B.SIGHASH_NONE, B.SIGHASH_SINGLE,
+               0x81, 0x82, 0x83):
+        digests.add(B.taproot_sighash(tx, 0, prevouts, ht, ext_flag=0,
+                                      leaf_hash=V.NOTE.leaves[1]))
+    assert len(digests) >= 6, len(digests)
+
+
+def test_pinning_before_truc_is_cheap_and_decisive():
+    mp = V.Mempool(truc=False)
+    assert mp.add("unvault", 160, 800, [], version=2)[0]
+    assert mp.add("pin", 1_000, 2_000, ["unvault"], version=2)[0]
+    for i in range(24):
+        mp.add("pinx%d" % i, 1_000, 1_000, ["unvault"], version=2)
+    ok, why = mp.add("cancel", 137, 6_850, ["unvault"], version=2)
+    assert ok is False, why
+    assert "descendant" in why, why
+
+
+def test_truc_turns_pinning_into_a_fee_auction():
+    mp = V.Mempool(truc=True)
+    # a pin that outbids the cancel blocks it
+    assert mp.add_package([("unvault", 160, 0, [], 3),
+                           ("pin", 1_000, 10_000, ["unvault"], 3)])
+    ok, why = mp.add("cancel", 137, 6_850, ["unvault"], version=3)
+    assert ok is False, why
+    # a cancel that outbids the pin replaces it
+    mp2 = V.Mempool(truc=True)
+    assert mp2.add_package([("unvault", 160, 0, [], 3),
+                            ("pin", 1_000, 2_000, ["unvault"], 3)])
+    ok, why = mp2.add("cancel", 137, 2_001, ["unvault"], version=3)
+    assert ok is True, why
+    assert "sibling evicted" in why, why
+
+
+def test_v3_child_requires_a_v3_parent():
+    mp = V.Mempool(truc=True)
+    assert mp.add("parent", 160, 800, [], version=2)[0]
+    ok, why = mp.add("child", 137, 6_850, ["parent"], version=3)
+    assert ok is False, why
+    assert "non-v3 parent" in why, why
+
+
+def test_full_chain_reports_six_verified_transactions():
+    with quiet():
+        dep, sizes = V.scenario_full_chain()
+    assert len(sizes) == 6, len(sizes)
+    assert all(s["verified"] for s in sizes), sizes
+    by_name = {s["tx"]: s["vsize"] for s in sizes}
+    assert by_name["cancel (cold leaf, 1in/1out)"] == 137
+    assert by_name["hot delayed spend (CSV satisfied)"] == 138
+
+
+# --------------------------------------------------------------------------- #
+CASES = [
+    test_deposit_never_issues_more_than_the_cap,
+    test_float_policy_blocks_above_the_cap,
+    test_csv_boundary_is_exact,
+    test_cold_path_is_immediate_and_verifies,
+    test_cold_signature_survives_an_added_fee_input,
+    test_voucher_spend_has_no_delay,
+    test_sweep_moves_the_note_to_a_new_note,
+    test_delayed_path_cannot_win_a_fee_race,
+    test_the_thief_chooses_his_own_shape,
+    test_sighash_modes_differ,
+    test_pinning_before_truc_is_cheap_and_decisive,
+    test_truc_turns_pinning_into_a_fee_auction,
+    test_v3_child_requires_a_v3_parent,
+    test_full_chain_reports_six_verified_transactions,
+]
+
+
+def run(verbose: bool = True) -> tuple[int, int]:
+    passed = failed = 0
+    for case in CASES:
+        try:
+            case()
+        except AssertionError as exc:
+            failed += 1
+            if verbose:
+                print("  FAIL  %-52s %s" % (case.__name__, exc))
+        except Exception as exc:                                # noqa: BLE001
+            failed += 1
+            if verbose:
+                print("  ERROR %-52s %r" % (case.__name__, exc))
+        else:
+            passed += 1
+            if verbose:
+                print("  ok    %s" % case.__name__)
+    return passed, failed
+
+
+if __name__ == "__main__":
+    print("tests/test_vault.py")
+    p, f = run()
+    print("%d passed, %d failed" % (p, f))
+    sys.exit(1 if f else 0)

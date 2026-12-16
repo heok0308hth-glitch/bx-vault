@@ -1,0 +1,56 @@
+{
+ "tests": [
+  {
+   "name": "T0 real coinbase paid to the note address",
+   "ok": true,
+   "detail": "height 105, block1 coinbase 4931f81295e2fd23...:0 5,000,000,000 sats, spk matches the note"
+  },
+  {
+   "name": "T1 node accepts the pre-signed cancel (cold leaf)",
+   "ok": true,
+   "detail": "self-verify=True, allowed=True, vsize=137, fee=2000 sats, reason=-"
+  },
+  {
+   "name": "T1b cancel confirmed on chain",
+   "ok": true,
+   "detail": "txid 20263a80da5ef4ccb7adcb981b4e39419489da2dbdc7e196baff9f3e35aa3c12 / confirmations=1 / vsize=137"
+  },
+  {
+   "name": "T2 delayed spend before maturity rejected (non-BIP68-final)",
+   "ok": true,
+   "detail": "self-verify(signature)=True, allowed=False, reason=non-BIP68-final"
+  },
+  {
+   "name": "T2b same transaction accepted after 144 blocks",
+   "ok": true,
+   "detail": "height 250, allowed=True, vsize=138, reason=-"
+  },
+  {
+   "name": "T3a zero-fee v3 parent alone rejected (the TRUC exemption applies only to packages)",
+   "ok": true,
+   "detail": "allowed=False, fee=None, feerate=None, reason=min relay fee not met"
+  },
+  {
+   "name": "T3b 1P1C package [parent + child] accepted",
+   "ok": true,
+   "detail": "package_msg=success, replaced=[], child result=[{'txid': '607152a97bb4e6ace8edfc05512f0875dc991b235c63081b643e3b2804abc5c9', 'vsize_adjusted': 193, 'vsize': 193, 'vsize_bip141': 193, 'fees': {'base': 0.0, 'effective-feerate': 9.836e-05, 'effective-includes': ['6b4a84fc28fde61268bb50038879ca1453bd2baf9feb66293a85aee4c69b8095', '66692ce171aea88c839446c219cff757685b905c040d9805b4a458292bc03070']}}]"
+  },
+  {
+   "name": "T3c second child (lower fee) rejected - TRUC descendant limit",
+   "ok": true,
+   "detail": "allowed=False, reason=insufficient fee (including sibling eviction)"
+  },
+  {
+   "name": "T3d second child (higher fee) accepted - sibling eviction",
+   "ok": true,
+   "detail": "allowed=True, reason="
+  },
+  {
+   "name": "T3e child replacement on broadcast",
+   "ok": true,
+   "detail": "mempool holds 2. testmempoolaccept only judges; the replacement itself happens on broadcast."
+  }
+ ],
+ "core_version": "/Satoshi:32.1.0/",
+ "blockcount_final": 250
+}

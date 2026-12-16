@@ -1,0 +1,45 @@
+name: regtest
+
+# The transcript in docs/ is a recording of this run. It needs a real node, so
+# it is started by hand rather than on every push.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: fetch Bitcoin Core 32.1
+        run: |
+          mkdir -p core
+          curl -sSLo core/core.tar.gz \
+            https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-x86_64-linux-gnu.tar.gz
+          tar xzf core/core.tar.gz -C core
+          core/bitcoin-32.1/bin/bitcoind --version | head -1
+
+      - name: start the node
+        run: |
+          mkdir -p core/data
+          core/bitcoin-32.1/bin/bitcoind -regtest -datadir="$PWD/core/data" \
+            -rpcuser=btc -rpcpassword=btc -fallbackfee=0.0002 -txindex=1 -daemon
+          core/bitcoin-32.1/bin/bitcoin-cli -regtest -datadir="$PWD/core/data" \
+            -rpcuser=btc -rpcpassword=btc -rpcwait getblockcount
+
+      - name: run regtest_e2e.py
+        run: python3 regtest_e2e.py
+
+      - name: stop the node
+        if: always()
+        run: |
+          core/bitcoin-32.1/bin/bitcoin-cli -regtest -datadir="$PWD/core/data" \
+            -rpcuser=btc -rpcpassword=btc stop || true

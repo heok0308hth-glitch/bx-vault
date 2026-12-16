@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.log
+*.json
+!vectors/*.json
+!docs/*.json
+core/
+.vscode/
+.idea/
+.DS_Store
