@@ -1,0 +1,99 @@
+{
+ "generated_at": "2026-12-17 21:11:56",
+ "core_version": "/Satoshi:32.1.0/",
+ "what_this_is": "the fixed3 re-run: REVIEW v3's four defects, checked against Bitcoin Core 32.1",
+ "regtest_runs": {
+  "regtest_e2e.py": {
+   "passed": 15,
+   "total": 15,
+   "file": "docs/regtest-results.json"
+  },
+  "regtest_e2e_extra.py": {
+   "passed": 6,
+   "total": 6,
+   "file": "docs/regtest-extra-results.json"
+  },
+  "regtest_e2e_refresh.py": {
+   "passed": 13,
+   "total": 13,
+   "file": "docs/regtest-refresh-results.json"
+  },
+  "regtest_e2e_y9.py": {
+   "passed": 8,
+   "total": 8,
+   "file": "docs/regtest-y9-results.json"
+  },
+  "psbt_node_check.py": {
+   "passed": 6,
+   "total": 6,
+   "file": "docs/psbt-node-results.json"
+  }
+ },
+ "regtest_total": {
+  "passed": 48,
+  "total": 48
+ },
+ "evidence": {
+  "deposit_is_standard_240_sat_anchor": {
+   "test": "T0b deposit with a 240-sat P2A anchor is standard (deposit really broadcast)",
+   "ok": true,
+   "detail": "allowed=True, vsize=210, fee=19,760 sats, anchor=240 sat, reason=-"
+  },
+  "deposit_confirmed": {
+   "test": "T0c the deposit confirms and its output 0 pays the note script",
+   "ok": true,
+   "detail": "txid 9152dc9c2583bb9bc05b744f39aa655ca8c5e41f9cfe34d1eddcfda6b412b38a / confirmations=1 / vsize=210 / 4 outputs, last 240 sat"
+  },
+  "v4_deposit_0_sat_anchor_refused": {
+   "test": "T0d the v4 deposit (0-sat P2A, pays a fee) is refused as dust",
+   "ok": true,
+   "detail": "allowed=False, vsize=None, reason=dust"
+  },
+  "cancel_of_the_real_deposit": {
+   "test": "T1c C0 (the deposit's own cancel) accepted by the node",
+   "ok": true,
+   "detail": "spends b''9152dc9c2583bb9bc05b744f39aa655ca8c5e41f9cfe34d1eddcfda6b412b38a:0, self-verify=True, allowed=True, vsize=137, reason=-"
+  },
+  "bip68_before_maturity": {
+   "test": "T2 delayed spend before maturity rejected (non-BIP68-final)",
+   "ok": true,
+   "detail": "self-verify(signature)=True, allowed=False, reason=non-BIP68-final"
+  },
+  "stage_spacing_at_spacing_36": {
+   "test": "Y9d a stolen chain cannot burn faster than the BIP-68 spacing in each stage (no OP_CSV)",
+   "ok": true,
+   "detail": "R1 package success  err=None; D_MIN_REFRESH=36: R1 mined at 736; R2 (nSequence=36, no OP_CSV in the note script) package refused at R1+1 (non-BIP68-final; bad-txns-inputs-missingorspent) and R1+34 (non-BIP68-final; bad-txns-inputs-missingorspent), accepted at tip R1+35 (mempool judges tip+1) -> earliest minable block R1+36"
+  },
+  "spacing_equal_interval": {
+   "test": "Y9e spacing = the refresh interval makes the burn longer than the horizon it covers",
+   "ok": true,
+   "detail": "spacing 72: R2 package refused at R1+70 (non-BIP68-final; bad-txns-inputs-missingorspent), accepted at R1+71 (minable R1+72): success | 730 stages x 72 = 52,560 blocks of horizon; a burn without spacing is 873 blocks (6.06 days), with spacing 52,632 (365.5 days) > horizon"
+  },
+  "psbt_unsigned_deposit_read_by_core": {
+   "test": "P1 decodepsbt: unsigned deposit",
+   "ok": true,
+   "detail": "txid 321da16076ef2aa0..., v3, 1 in / 4 out; witness_utxo 10120000 sat; taproot_internal_key 0b984a1ff1b76b0c..."
+  }
+ },
+ "offline": {
+  "run_tests": {
+   "exit": 0,
+   "tail": [
+    "==============================================================================",
+    "91 checks passed, 0 failed",
+    "=============================================================================="
+   ],
+   "transcript": "docs/offline-tests-transcript.txt"
+  },
+  "demo_check": {
+   "exit": 0,
+   "tail": [
+    "  ok   a flipped bit fails the signature                    실패 — 서명 1비트를 뒤집으면 검증이 거절한다.",
+    "  ok   reset restores the check                             서명 통과 — 금액·목적지·수수료가 64바이트 서명에 묶여 있습니다.",
+    "0 failed"
+   ],
+   "transcript": "docs/demo-check-transcript.txt"
+  }
+ },
+ "how_the_node_was_run": "Core 32.1.0 regtest with the node's default settings; its policy is the standard one, measured rather than assumed: regtest_diag_dust.py offers a 294-sat output and the node refuses it with \"dust, tx with dust output must be 0-fee\" (docs/regtest-diag-dust.json). regtest_e2e.py, regtest_e2e_extra.py, regtest_e2e_refresh.py and psbt_node_check.py ran in one fresh data directory, in that order (./run_regtest.sh ...); regtest_e2e_y9.py ran in a second fresh data directory because its heights are computed from its own genesis. Every script writes its own result file and run_regtest.sh keeps its transcript next to it."
+}

@@ -1,7 +1,8 @@
 # BX-Vault
 
 A vault construction for Bitcoin that can be deployed with today's consensus
-rules, and an 80-byte payment blob that lets a feature phone spend on-chain.
+rules, an 80-byte payment blob that lets a feature phone spend on-chain, and a
+single HTML file that runs all of it in a browser with no server.
 
 **Status: research prototype.** No audit, no release, testnet and regtest only.
 Do not put real money behind this yet. What is here is the part that can be
@@ -45,16 +46,20 @@ leaf[1] cold : <COLD> OP_CHECKSIG                       spendable immediately
 
 Three decisions follow from the measurements below.
 
-**The delay sits on the hot leaf only.** In a Revault-shaped design, where the
-delay guards the unvault output, the defender's cancel is a script-path spend
-(137 vB) and the thief's spend is a key-path spend (110.5 vB). At equal total
-fee the thief's transaction has the higher feerate, so the defender needs
-`f* = 1.24` times the note value to win — impossible. Moving the delay to the
-hot leaf makes the thief pay for his own branch: 138 vB against the cancel's
-137 vB, so `f* = 0.993`, and a defender who is willing to burn 99.3% of the
-note wins at equal total fee. Five bytes of script, opposite conclusion — and
-still not a defence, because the thief picks his own shape after the cancel is
-signed (S8 below).
+**The delay sits on the hot leaf only.** If the thief had a key path, his
+spend would be 110.5 vB against the cancel's 137 vB and no bid could win
+(`f* = 1.24`). With the delay on the hot leaf and a NUMS internal key, the thief
+pays for his own branch: 138 vB against 137 vB, so `f* = 0.993`, and a defender
+willing to burn 99.3% of the note wins at equal total fee. That is still not a
+defence, because the thief picks his own shape after the cancel is signed (S8
+below). An earlier version called the 1.24 case "Revault-shaped"; it is not,
+because Revault's manager spend is a P2WSH script with a CSV.
+
+**The delay counts from confirmation.** Once a note is older than the delay,
+the hot leaf can be spent at once, with no warning. The delay protects a note
+only while it is younger than the delay; after that, safety depends on sweeping
+or refreshing in time. Both go through the cold leaf, so in the plain shape they
+need the cold key - which is why the refresh chain below exists.
 
 **The internal key is NUMS.** With a real internal key the thief spends through
 the key path and gets the 110.5 vB advantage back. Burning the key path forces
@@ -65,11 +70,126 @@ cancel spends the note directly, so the atomicity problem above does not arise.
 One signature, one transaction, one input. And because that signature is
 `SIGHASH_ANYONECANPAY|ALL`, a tower can attach its own UTXO to raise the fee
 without invalidating it, which means the cancel can be distributed at zero fee.
+Revault's cancel and emergency transactions used the same flag.
 
 The float is separate: a voucher output spendable by the hot key alone, capped
-at 1% of the note. A stolen hot key loses the float and nothing else, and
+at 1% of the note. A stolen hot key loses the float and nothing else while
+every note is younger than the delay, and
 because no tapscript compares amounts, the cap is enforced by the wallet at
 deposit and spend time, not by consensus.
+
+## Refreshing without the cold key
+
+A refresh spends the cold leaf, so in the shape above the cold key has to sign
+every refresh interval: one-day delay and a twelve-hour refresh puts the "cold"
+key online twice a day. `refresh_chain.py` takes that away, and it costs
+nothing but a P2A anchor.
+
+A refresh sends the note back to its own scriptPubKey, so a chain of refreshes
+is a chain of transactions whose txids are fixed the moment the deposit output
+exists - a txid is the hash of the transaction, and every field of `R2` is
+known before `R1` is broadcast:
+
+```
+R1: note(V0) -> note(V1) + P2A(0)     v3, fee 0, cold leaf, sequence = spacing
+R2: R1       -> note(V2) + P2A(0)
+R3: R2       -> note(V3) + P2A(0)
+```
+
+The cold key signs the whole chain at deposit, plus one cancel per stage
+(`C1..C3`, `ANYONECANPAY|ALL` as before). It is not offline for good: it signs the
+next chain before this one runs out, and it cancels. Each
+stage carries a P2A anchor; to refresh, the phone spends that anchor plus one of
+its own UTXOs in a v3 child, pays the fee there, and submits `[Ri, child]` as a
+1P1C package.
+
+**The anchor is 0 sat, not 240.** A 240-sat anchor is not burned - the child
+takes it back - but it does move 240 sats per refresh out of the cold note and
+into the hot wallet: 175,200 sat a year at a 12-hour refresh, 17.5% of a
+1,000,000-sat note. Core 29+ allows a 0-value P2A output as *ephemeral dust* when
+the transaction pays no fee and a child in the same package spends it, which is
+exactly the shape of a refresh. Measured on Core 32.1 (`regtest_e2e_y9.py`,
+Y9a): the 0-fee parent alone is refused for the minimum relay fee, the
+`[parent, child]` package returns `success`, it mines, and the note reads
+1,000,000 sat before and after. The note's amount is now fixed for the life of
+the chain.
+
+| | vB | fee |
+|---|---|---|
+| refresh `Ri`, v3, 0 fee, note + P2A(0) | 150 | 0 |
+| anchor child, v3, P2A + phone UTXO | 153 | 303 sat at 1 sat/vB |
+| the 1P1C package | 303 | 1.00 sat/vB |
+
+Measured on Core 32.1 regtest (`regtest_e2e_refresh.py` 13/13,
+`regtest_e2e_y9.py` 8/8): the chain is signed against a deposit txid that is not
+yet in any mempool; `submitpackage` returns `success` with no cold signature;
+`R1` and then `R2` mine under exactly the txids the cold key signed; the note is
+still the same scriptPubKey and the same value; and every stage's cancel is
+accepted without a new signature.
+
+Four constraints the node states rather than implies.
+
+While `Ri` is unconfirmed it already has its anchor child, so `Ri+1` cannot be
+pushed in the same window (`TRUC-violation ... would exceed descendant count
+limit`): one refresh per block, which is nothing against a 144-block interval.
+
+A refresh is final when a block contains it, not when it is broadcast, so the
+last safe block is `hc+143` and the phone should leave blocks to spare rather
+than aim at it. `refresh_deadline(hc, margin)` returns the tip to push at
+(`margin=42` is the review's `hc+100`), and every block that does not take the
+package is answered by a higher-fee child. Measured (Y9b): pushed at `hc+100`,
+bumped 1 -> 21 sat/vB once per block for five blocks that did not include it,
+confirmed on the sixth. The child is v3, so a second child of the same anchor
+paying more replaces it with no BIP-125 signalling from either.
+
+**The number of stages is an attack surface.** Whoever holds the hot key *and*
+the signed chain - a thief with the phone, or a tower the chain was given to -
+can broadcast one stage per block, exhaust the chain in n blocks and wait out
+the delay once: three stages open the hot leaf in 146 blocks. The fix needs no
+script change and must not have one: the note is one scriptPubKey for every
+stage, so an `older()` in it would delay the cancel too, which is the fatal C1
+problem. It needs no OP_CSV in the cold leaf either, because BIP-68 relative
+lock-time is a consensus rule on the *input's* `nSequence` for every version-2+
+transaction whether or not the script asks. Each stage is built with
+`nSequence = spacing`, and because `Ri` spends `Ri-1`'s output the chain cannot
+be burned faster than one stage per `spacing` blocks. Measured (Y9d): the next
+stage's package is refused as `non-BIP68-final` at R1+1 and R1+34 and accepted
+at tip R1+35, i.e. minable in R1+36 - the exact BIP-68 boundary, with no CSV in
+the script - and it is consensus, not mempool policy: a hand-built block
+(`generateblock` with the raw transaction, which skips policy) containing the
+stage too early is rejected as `bad-txns-nonfinal`, and the same raw transaction
+mines one block after the boundary. A side effect worth knowing: because
+consensus has no dust rule and no fee floor, a miner can include the 0-fee
+0-sat-anchor refresh in a block without the package at all - the ephemeral-dust
+rule is about relay. With `spacing` equal to the refresh interval the arithmetic closes:
+a 730-stage chain at 72 blocks a stage covers 52,560 blocks, and a pure burn
+takes 729 x 72 + 144 = 52,632 blocks, so the chain cannot be run out before the
+horizon it was built for (Y9e). Without the spacing the same burn is 873 blocks,
+six days. `recommended_min_spacing(refresh_blocks)` returns that setting;
+`D_MIN_REFRESH` is the milder 36-block default of `build_chain` (bundle v4 shipped
+`min_spacing=0` as the default, so the PSBT export had no spacing; fixed3 sets 36
+and refuses a spacing of `delay` or more). The honest client pays for the
+same rule: a stage cannot be mined until the previous one is `spacing` deep, so
+`refresh_deadline` reports both the deadline and the earliest tip that will even
+relay, and reports `feasible: False` for a spacing that leaves no window.
+
+**Which leaves the tower, and its veto.** With a spacing, the chain still has
+to be watched. The tower knows when the next stage is expected (previous
+confirmation + interval); a stage earlier than that has one explanation, and
+`fast_refresh_alarm()` / `tower_response()` are the rule: when stage k is mined
+early, broadcast `C_k` (it spends `R_k:0`) and land it before `R_k` is `spacing`
+deep, which gives `spacing - 1` clean blocks. `C_{k-1}` is the wrong cancel: it
+spends the same outpoint as `R_k` and is invalid once `R_k` is mined. The rule
+cannot tell an owner who refreshes early from a thief, so the client must not
+push before `prev + interval - 1`; with `spacing = interval` the alarm never fires.
+The price is stated rather than hidden (N4): a party holding the signed chain
+can keep it alive to deny the owner a normal spend. Phone-only means no veto
+but the chain dies with the phone; tower-held means availability and the veto.
+
+`chain_horizon(stages, refresh_blocks)` is the other half of the operating
+policy: at a 12-hour refresh, 730 stages cover a year and the cold key's one
+recurring duty is to sign a new chain within 144 blocks of the last stage
+confirming. Nothing else needs the cold key.
 
 ## Measured, not assumed
 
@@ -79,6 +199,8 @@ verified.
 | transaction | vB |
 |---|---|
 | deposit, v3, 1 in / 4 out (note + 2 vouchers + P2A) | 210 |
+| pre-signed refresh, v3, 0 fee, note + P2A anchor | 150 |
+| anchor child for the refresh, v3, P2A + phone UTXO | 153 |
 | pre-signed cancel, cold leaf, 1 in / 1 out | 137 |
 | cancel with a tower fee input attached | 195 |
 | voucher spend, hot key, no delay | 129 |
@@ -88,21 +210,108 @@ verified.
 `test_vectors.py` checks the implementation against the official vectors rather
 than against itself: BIP-340 19/19 (including 8 byte-exact signature
 reproductions), BIP-341 scriptPubKey 7/7, key-path sigMsg and sighash 7/7,
-witness bytes 7/7, plus tree and control-block consistency. 66/66.
+witness bytes 7/7, plus tree and control-block consistency, 66/66 in all.
+`tests/run_tests.py` runs it together with both test modules: 91/91 (codec 22,
+vault 14, refresh 25, psbt 30, plus the vectors and the conformance set).
+
+`tests/test_conformance.py` checks the five taproot rules a verifier written
+from the same code as the signer gets wrong: a 65-byte key-path signature with
+hash_type `0x00`, an undefined tapscript hash_type, a 65-byte tapscript
+signature with `0x00`, an invalid non-empty signature laundered through `DROP`,
+and a valid five-byte CSV operand. 7/7 now, 3/7 before these cases were written
+against the BIP text; every one of them passed the official vectors either way.
 
 `regtest_e2e.py` puts the transactions into a real node (Core 32.1, regtest) and
-reports what it says: the cancel is accepted and confirms (137 vB), the
+reports what it says: the deposit itself is broadcast, accepted and mined, the
+cancel is accepted and confirms (137 vB), the
 delayed-hot spend is refused as `non-BIP68-final` until maturity, a zero-fee v3
 parent alone is refused for the minimum relay fee, the same parent plus child is
-accepted as a 1P1C package, and a second child is refused as
-`insufficient fee (including sibling eviction)`. 10/10. The transcript of that
-run is in `docs/regtest-transcript.txt`.
+accepted as a 1P1C package, a second child is refused as
+`insufficient fee (including sibling eviction)`, and the higher sibling really
+does evict the first one on broadcast. 15/15, including the two deposit checks
+below.
+
+`regtest_e2e_extra.py` and `regtest_e2e_refresh.py` add the checks the first
+round was missing: the CSV boundary, the real post-maturity race, the thief's
+pinning child, and the pre-signed refresh chain. `regtest_e2e_y9.py` adds the
+three the second review was missing: a 0-sat ephemeral-dust anchor that really
+confirms (8/8 in `docs/regtest-y9-transcript.txt`, with the bump ladder and the BIP-68 stage spacing). Transcripts
+and result files are in `docs/`; `python3 make_summary.py` collects them into
+`docs/regtest-fixed3-results.json` (48/48 on the node) so the numbers below have
+one file behind them.
+
+### The four defects review v3 found
+
+The third review took 71/100 off the v4 bundle and named four defects; all four
+are fixed here, and three of them are now the node's answer rather than our
+claim.
+
+| # | defect | fix | what the node said |
+|---|---|---|---|
+| 1 | `build_chain` defaulted to `min_spacing=0`, so the PSBT export had no BIP-68 spacing and a stolen chain burned one stage per block | default is `D_MIN_REFRESH` (36); `psbt_export` therefore exports `nSequence=36` too | Y9d: R2's package is refused at R1+34 and accepted at R1+35, so the earliest minable block is R1+36 |
+| 2 | the tower answered with `C_{k-1}`, which spends the same outpoint as `R_k` and dies when `R_k` is mined | `tower_response` returns `C_k`, the lead `spacing-1`, and `confirm_by_height` | Y4/Y9: the pre-signed stage cancel is accepted at the live outpoint; a cancel of the previous stage reports `missing-inputs` once it is spent |
+| 3 | the deposit carried a 0-sat P2A anchor while paying a fee, which is dust under default policy | `DEPOSIT_ANCHOR_SAT = 240`, fee 19,760 | T0b: accepted, 210 vB, fee 19,760; T0c: confirmed. T0d: the same deposit with a 0-sat anchor is refused, reason `dust` |
+| 4 | a spacing at or above the delay was accepted, leaving no honest refresh window | `build_chain` raises for `min_spacing >= delay`; the demo refuses 144 | the JSON above; the page's spacing 144 shows the refusal instead of a chain |
+
+The tower rule has a price that the review was right to name: it cannot tell an
+owner who refreshes early from a thief, so the client must not push before
+`prev + interval - 1`, and with `spacing = interval` the alarm can never fire at
+all. Both are in `refresh_chain.py` and in the post draft rather than in a
+footnote.
 
 One thing only a node could catch: the BIP-342 epoch byte. Writing `0x01` when
 `ext_flag=1` still verifies against a signer built from this same code, and a
 node rejects it with `Invalid Schnorr signature`. The epoch is `0x00` for
 key-path and tapscript spends alike. Passing vectors is not the same as being
 correct.
+
+## Signet: the same vault under the policy the node ships with
+
+Policy is not a signet-only worry. On Core 32.1 the node this repository starts
+for regtest refuses a 294-sat output with `dust, tx with dust output must be
+0-fee` (`regtest_diag_dust.py`, `docs/regtest-diag-dust.json`), and it refuses
+the 0-sat-anchor deposit for the same reason (T0d); the earlier note that
+"regtest accepts non-standard transactions" described an older default. What
+signet adds is the real network, the `tb` parameters and a node configured by
+someone else - and a faucet. `signet_e2e.py`
+builds the flow for Signet's parameters (`tb1p`, `tb` hrp), verifies every
+signature offline, and offers each transaction to whatever signet endpoint is
+available: a node in signet mode, the public index, a faucet-funded coin.
+`test_signet_dryrun.py` is the assertion harness, and `run_signet.sh` starts the
+two nodes both need. Full account in `docs/SIGNET_GUIDE.md`; counts are 25/25 for
+the signet-mode pass, 36/36 with coins and a miner, 28/28 and 39/39 for the dry
+run.
+
+Two things signet changed, both measured on Core 32.1 and both kept in the code:
+
+* **The deposit carries a 240-sat P2A anchor, not a 0-sat one.** A 0-sat P2A
+  output in a transaction that pays a fee and has no child is `dust` under
+  standard policy, so the deposit the regtest scripts relay is one signet (and
+  mainnet) will not. The refresh stage keeps its 0-sat anchor, because that one
+  is only ever seen inside a 1P1C package, where the ephemeral-dust rule covers
+  it: the package is refused two blocks early as `non-BIP68-final` and accepted
+  at `hc+spacing-1`, mines, and leaves the note's amount unchanged.
+* **A refresh needs a package endpoint, and the public index has only `POST /tx`.**
+  R1 pays no fee, so on its own it is not relayable: before the spacing it is
+  `non-BIP68-final` and a 0-fee parent is refused for the minimum relay fee
+  (`regtest_e2e.py` T3a). Core takes it through `submitpackage`; the REST surface
+  the kit found takes one transaction. A tower on public signet therefore needs
+  RPC access, not HTTP.
+
+Signet also cannot be mined locally, which is why the last tier runs on
+`bitcoind -regtest -acceptnonstdtxn=0` - the policy signet uses, with a chain that
+can be mined. `bitcoind -signet -signetchallenge=51` mines block 1 and then
+nothing: signet retargets every block from the previous one, so a local chain
+hardens until it needs real work, and `setmocktime` is regtest-only. A local
+signet is a read-only oracle, and the coins on the public chain need one faucet
+press: `python3 signet_e2e.py --fund-txid <txid> --wait 900` is that step.
+
+The public chain itself, read-only: tip `335583`, `1 sat/vB` recommended, the
+note address `tb1p89qavlew8f...9ucqpj63gk` resolves with 0 funded, and the
+deposit and cancel POSTed to `/tx` came back
+`{"code":-25,"message":"bad-txns-inputs-missingorspent"}` - a synced signet node
+parsed both and refused them at the input lookup, which is the right answer for
+transactions whose coins do not exist yet. Replies in `docs/signet-broadcast-*.json`.
 
 ## Where this does not work
 
@@ -116,23 +325,155 @@ correct.
   and `1.479`). Above 1 no bid wins at all. The only real defence is moving the
   coins before maturity, and that depends on the client being online. Refresh
   interval must be shorter than the delay, or the note is simply a hot wallet.
-* **Refreshing costs money.** One refresh per note is 137 vB. At a daily delay
-  with a 12-hour refresh that is 730 refreshes a year, roughly 100,010 vB, about
-  $44 a year at 1 sat/vB and a BTC price of $44k. Batching does not help: each
-  note needs its own input
-  and output. The sane default is the float-only mode, which costs nothing to
-  refresh.
+* **Refreshing costs money.** One refresh per note is 137 vB through the cold
+  leaf, or 303 vB as a 1P1C package through the refresh chain, and the whole
+  burn is the child's 303 sat at 1 sat/vB (the 0-sat anchor carries no value, so
+  nothing leaves the note). At a daily delay with a 12-hour refresh that is 730
+  refreshes a year, roughly 221,000 vB as packages, about $97 a year at 1 sat/vB
+  and $44k. Batching does not help: each note needs its own input and output.
+  The sane default is the float-only mode, which costs nothing to refresh.
+* **The refresh chain makes the race avoidable, not winnable.** Measured: a
+  refresh pushed at 1 sat/vB while the thief's v2 spend is already relayable is
+  replaced by him (14.5 sat/vB against 1.0), and a package that does displace a
+  thief already in the mempool needs 20 sat/vB. What the chain removes is the
+  cold key from the critical path, so the refresh can happen on time; the
+  deadline itself is one block sharp. It also leaves the chain-length problem:
+  the pre-signed stages are a spend schedule, and the BIP-68 spacing on each
+  stage only slows a thief who has them down, it does not make a long chain
+  safe. Chain length must be chosen against the delay, and the tower rule is
+  policy, not consensus. The node refuses the delayed-hot spend at
+  tip `hc+142` and relays it at `hc+143`, because the mempool judges BIP-68
+  against `tip+1`.
+* **Pinning is decisive once the note is mature.** X3 walks the thief's v2
+  spend in, then attaches a 86,113 vB child at 1 sat/vB (86,113 sat, inside the
+  100 kvB standard tx limit and the 101 kvB cluster limit). The smallest cancel
+  the node then accepts is 88,127 sat - 43.8x the 2,014 sat it costs without the
+  pin - and it equals the evicted fees plus 14 sat, so the cost tracks whatever
+  the thief burns: at a 2 sat/vB pin it is 174,240 sat. A bare replacement needs
+  exactly the thief's fee plus 14 sat. The thief pays his pin out of the note he
+  is stealing, so on a note he can burn half of, the cancel cannot be funded at
+  all. This is why the design's answer is the schedule, not the fee auction.
 * **Mempool congestion is out of scope.** A miner or a large wallet can price
   the defender out of blocks for a while. Only a downtime model applies.
 * **The float cap is a wallet invariant, not a consensus rule.** A buggy wallet
   can issue more.
-* **Not implemented:** MuSig2 (the cold side is a single key here), PSBT, fee
-  estimation, miniscript, descriptor support, any wallet UI, and a mainnet run.
-  `cold2` exists in the keyring and is not used.
+* **Not implemented:** MuSig2 (the cold side is a single key here), fee
+  estimation, miniscript, descriptor support, a wallet, and a mainnet run.
+  `cold2` exists in the keyring and is not used. PSBT is implemented
+  (`psbt_export.py`) but as version 0 only, and without derivation paths.
 * **The policy simulator is a model.** It reproduces Core's constants (25
   ancestors and descendants, 101 kvB descendant size, TRUC 2/1000 vB, sibling
   eviction) and its three load-bearing assumptions were checked against a real
   node, but it is not Core.
+
+## PSBT: handing the key to a wallet that is not this repository
+
+Everything above builds its own transactions, which is fine for a prototype and
+useless for someone with a hardware wallet. `psbt_export.py` is a BIP-174
+(version 0) writer and reader for the four transactions here - deposit, cancel,
+refresh stage, voucher spend - plus the BIP-371 taproot fields a signer needs in
+order to produce the signature itself:
+
+```
+witness_utxo            what the input spends (value + scriptPubKey)
+tap_internal_key        NUMS, so the signer cannot take the key path
+tap_merkle_root         the root over the note's two leaves
+tap_leaf_script         control block -> <script> <leaf version>
+PSBT_IN_SIGHASH_TYPE    the mode the signature has to use
+```
+
+That last field is load-bearing. The cancel is `ANYONECANPAY|ALL` so a tower can
+attach its own fee input; a signer that signs `SIGHASH_ALL` produces a signature
+nothing can broadcast, and with a pre-signed cancel nobody finds out until the
+day it is needed. The file states the mode, and BIP-174 requires the finalizer
+to refuse a signature that contradicts it - `finalize()` here does.
+
+What is deliberately not written: derivation paths. The keys in this repository
+are hashes, not a seed, so there is no path to record. A real wallet adds
+`tap_bip32_derivation` itself, and that is also what lets a hardware signer
+recognise the key as its own; the field is read on import, never invented on
+export. Version 2 (BIP-370) is read and refused rather than half-supported.
+
+| PSBT | bytes | base64 |
+|---|---|---|
+| deposit, unsigned | 288 | 384 |
+| deposit, signed and finalized | 322 | 432 |
+| cancel, unsigned (both leaves + merkle root + sighash) | 439 | 588 |
+| cancel, signed and finalized | 322 | 432 |
+| refresh stage, unsigned | 453 | 604 |
+
+Checked three ways, because a file format is worth nothing until someone else's
+code accepts it.
+
+**Against the specification.** `tests/test_psbt.py` reads the official test
+vector sections out of `vectors/bip-0174.mediawiki` and
+`vectors/bip-0371.mediawiki` at run time. Every invalid PSBT in those sections
+must be refused (31 of them, 20 in BIP-174 and 11 in BIP-371) and every valid
+one must parse and re-serialize byte for byte (33). The valid taproot vector
+that carries a script path, three leaves, derivation paths, a merkle root and
+three script-path signatures is the same shape as a vault note, and its
+signatures really verify once the witness is assembled from the file.
+
+**Round trip loses nothing.** Export, parse, sign *from the parsed file alone*
+(the sighash is computed from the PSBT's own UTXO field), finalize, extract: the
+bytes must equal what `vault_proto.py` and `refresh_chain.py` build directly.
+Equal signature, equal witness, equal txid - including the refresh stages, whose
+input txids name transactions that do not exist yet.
+
+**Against Bitcoin Core 32.1.** `psbt_node_check.py` puts the files in a real
+node: `decodepsbt` returns every field with the value that was written (P1, P2);
+`finalizepsbt` rebuilds the cancel, a refresh stage and the deposit witness from
+the signature alone, byte for byte identical to ours (P3-P5); and a cancel built
+from a PSBT against a real coinbase paid to the note script is accepted into the
+mempool and confirms in a block (P6). 6/6. One behaviour recorded rather than
+scored: `walletprocesspsbt` against a wallet without the key does not complete a
+file that the stateless `finalizepsbt` completes, so the operator that matters
+for a signature arriving from another signer is the stateless one.
+
+One thing the vectors caught that nothing else would have:
+`PSBT_IN_TAP_LEAF_SCRIPT` stores `<script> <leaf version>` with no length in
+front. Writing a compact-size length there produced a file that `decodepsbt`
+happily printed - Core showed the 0x22 length byte as the script's first opcode
+- and that `finalizepsbt` then refused. Passing the official vectors is not the
+same as being right, which is the same lesson as the BIP-342 epoch byte above.
+
+## The demo: one HTML file, one timetable
+
+`demo/bx_vault_demo.html` opens from disk and answers the question the design
+turns on: who can move the note, at which block, and how much lead the tower
+gets. sha256, secp256k1, BIP-340, BIP-341, BIP-350, the transaction serializer,
+the script-path sighash, the vault's own transactions and the bx1 codec are
+written out in JavaScript inside the page, because a demo that displays numbers
+it did not compute is a picture, not a demo. No build step, no network, no login.
+
+```
+① the timetable        4 scenes (normal, thief, thief + tower, an early refresh)
+                       x 4 spacings (0, 36, 72, 144) on one block axis 0..399.
+                       Three bar rows - where the funds are, whether the hot leaf
+                       is locked or open, what the tower did - and a slider that
+                       moves the height. Spacing 144 is refused on the spot: no
+                       honest refresh window would be left.
+② the eight signed       deposit (240-sat anchor, fee 19,760), R1..R3 with
+   transactions         nSequence = the spacing, C0..C3. Changing the note size
+                       or the spacing re-signs them and the txids move.
+③ bx1                  the 80-byte message, and two buttons that make the
+                       signature fail: one more satoshi, one flipped bit.
+```
+
+The page carries a self test that runs on load and reports 28/28: the note
+address, merkle root and control block, the deposit's txid, size, anchor and
+fee, the four cancels' txids, the three stages' txids and nSequence, the
+refresh and cancel sizes, and the bx1 blob all have to match values taken from
+the Python in this repository. `demo/gen_expect.py` writes that block from
+`btclib_min.py`, `vault_proto.py`, `refresh_chain.py` and `smscodec.py`;
+`demo/check_demo_js.py` recomputes it and fails if the page has drifted, so the
+page can never agree with itself instead of with the prototype. The same script
+runs the page's four script blocks under quickjs with a DOM shim and checks the
+rest: the timetable model's burn blocks and tower lead against
+`refresh_chain.burn_blocks()` and `tower_response()`, all 16 scene x spacing
+combinations rendered, the slider, a re-priced note, and the tamper buttons.
+`demo/check_timetable_node.js` is the same harness for node where node is
+installed. The v4 page is kept as `demo/bx_vault_demo_v4.html` for comparison.
 
 ## bx1: 80 bytes for a feature phone
 
@@ -162,12 +503,16 @@ three are inside the hash. The destination is a recipient id resolved from the
 relay's directory, which keeps the recipient out of the message but not the
 sender.
 
-Two fields are deliberately absent. There is **no fee field**, because the fee
-is whatever the funding output holds above `amount_sat`; a second copy of the
-same number could only disagree with the transaction. There is **no counter**,
-because a feature phone cannot be trusted to keep one. A replay is detected by
-the signature, which is unique per payment; if the same signature arrives twice
-the transaction is a double spend and the network rejects it anyway.
+Payload version 2 has a 6-bit **fee code** (1 to 993 sat/vB) and returns the
+change to the funding script, so the fee is inside the signature and a small
+payment no longer burns the rest of the coin, as version 1 did. Signer and
+verifier both refuse a fee above `max_feerate`. There is **no counter**: a
+replayed payment spends an outpoint that is already spent, so the network
+rejects it. bx1 spends a plain key-path P2TR output only; it cannot spend a
+vault note, whose internal key is NUMS. The phone must still learn its own UTXO
+and the recipient's script from someone, and that source can redirect the
+payment unless it is checked. An SMS is plain text, so the carrier can link the
+phone number, the outpoint and the amount.
 
 Consequences, stated plainly:
 
@@ -191,11 +536,15 @@ only a relay that can say no.
 Standard library only. Python 3.10 or newer.
 
 ```bash
-python3 test_vectors.py        # 66/66 against the BIP vectors
+python3 test_vectors.py        # official BIP-340 / BIP-341 vectors, 66/66
 python3 vault_proto.py         # S1-S8: sizes, float cap, pinning, refresh cost,
                                #        shape sensitivity of the fee race
+python3 refresh_chain.py       # S9: the pre-signed refresh chain, offline
+python3 psbt_export.py         # the deposit, cancel, refresh and voucher PSBTs
 python3 smscodec.py            # sign a payment, print the SMS, verify it back
-python3 tests/run_tests.py     # everything, including both test modules
+python3 tests/run_tests.py     # everything: codec, vault, refresh, psbt, vectors (91/91)
+python3 demo/gen_expect.py     # rewrite the demo's expectation block from Python
+python3 demo/check_demo_js.py  # the demo page, headless (needs the quickjs package)
 ```
 
 `vault_proto.py` runs offline. `BX_NETWORK=1 python3 vault_proto.py` additionally
@@ -212,20 +561,61 @@ tar xzf bitcoin-32.1-x86_64-linux-gnu.tar.gz
 mkdir -p data
 ./bitcoin-32.1/bin/bitcoind -regtest -datadir=$PWD/data \
   -rpcuser=btc -rpcpassword=btc -fallbackfee=0.0002 -txindex=1 -daemon
-cd .. && python3 regtest_e2e.py      # 10/10
+cd ..
+sh run_regtest.sh regtest_e2e.py regtest_e2e_extra.py regtest_e2e_refresh.py psbt_node_check.py
+                               # 15/15, 6/6, 13/13 and 6/6 on one fresh node,
+                               # each transcript kept in docs/
+python3 regtest_e2e_y9.py      # 8/8   Y9: 0-sat ephemeral-dust anchor, refresh margin
+                               #        and per-block child bump, BIP-68 stage spacing
+                               #        (its own node: its heights are absolute)
+python3 make_summary.py        # docs/regtest-fixed3-results.json, docs/signet-check-results.json
 ```
+
+Signet needs no coins and no sync for the first two tiers, and one faucet press
+for the third:
+
+```bash
+sh run_signet.sh               # both nodes, four passes, one transcript
+python3 signet_e2e.py --offline                        # build + verify, no network
+python3 signet_e2e.py --node http://btc:btc@127.0.0.1:38332   # + a signet-mode node
+python3 signet_e2e.py --fund-txid <faucet txid> --wait 900    # + public signet coins
+```
+
+Each script wants a fresh regtest datadir; `run_regtest.sh` starts a node,
+runs the scripts it is given in order and stops it again.
 
 ## Files
 
 ```
-btclib_min.py     secp256k1, BIP-340, BIP-341, BIP-342, BIP-350, transactions
-test_vectors.py   harness for the official vectors
-vault_proto.py    the note, the float, the scenarios, the policy model
-smscodec.py       the 16-byte payload and the 80-byte blob
-regtest_e2e.py    real node on regtest
-tests/            codec and vault tests, plus a runner
-vectors/          BIP-340 and BIP-341 official test data
-docs/             the regtest transcript
+btclib_min.py        secp256k1, BIP-340, BIP-341, BIP-342, BIP-350, transactions
+test_vectors.py      harness for the official vectors
+vault_proto.py       the note, the float, the scenarios, the policy model
+refresh_chain.py     the pre-signed refresh chain, the 1P1C push, chain_horizon(),
+                     refresh_deadline(), the BIP-68 stage spacing and the tower rule
+psbt_export.py       BIP-174 PSBT v0 export/import, BIP-371 taproot fields,
+                     sign-from-the-file and finalize
+psbt_node_check.py   the exported PSBTs in Bitcoin Core: decodepsbt, finalizepsbt,
+                     and one cancel mined (P1-P6)
+smscodec.py          the 16-byte payload and the 80-byte blob
+regtest_e2e.py       real node on regtest
+signet_e2e.py        the flow on Signet: tb1p, signet mode, signet policy, faucet
+                     coins; 240-sat deposit anchor, package-only refresh
+test_signet_dryrun.py  the assertions behind signet_e2e.py, three tiers
+run_signet.sh        a signet-mode node and a signet-policy regtest node, run both
+regtest_e2e_extra.py CSV boundary, post-maturity race, pinning (X1-X3)
+regtest_e2e_refresh.py  the refresh chain on a real node (Y0-Y8)
+regtest_e2e_y9.py    Y9 on a real node: 0-sat anchor, bump ladder, BIP-68 spacing
+regtest_diag_probe.py  the two policy questions asked before the design (P1-P3)
+make_summary.py      collects docs/*.json into the two summary files
+demo/                bx_vault_demo.html (the timetable, one file, no server),
+                     bx_vault_demo_v4.html (the previous page, kept),
+                     gen_expect.py (writes the page's expectation block),
+                     check_demo_js.py (the same numbers, checked headlessly),
+                     timetable_model.js + check_timetable_node.js (the model,
+                     and the same check under node where node exists)
+tests/               codec, vault, refresh, psbt and conformance tests, plus a runner
+vectors/             BIP-340, BIP-341, BIP-174 and BIP-371 official test data
+docs/                regtest transcripts and result files
 ```
 
 ## References
@@ -234,6 +624,8 @@ docs/             the regtest transcript
   [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki),
   [BIP-342](https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki),
   [BIP-350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki)
+* [BIP-174, PSBT](https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki),
+  [BIP-371, Taproot fields for PSBT](https://github.com/bitcoin/bips/blob/master/bip-0371.mediawiki)
 * [BIP-431, Topology Restrictions for Pinning](https://github.com/bitcoin/bips/blob/master/bip-0431.mediawiki)
 * [BIP-433, Pay to Anchor](https://github.com/bitcoin/bips/pull/1982)
 * [Bitcoin Optech: package relay](https://bitcoinops.org/en/topics/package-relay/),

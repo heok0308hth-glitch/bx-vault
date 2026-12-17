@@ -1,0 +1,7 @@
+{
+ "label": "deposit",
+ "txid": "b19f64000efa8bed9ffe2a147db50bb88e83b2cd896815dee774b343c3db1f0b",
+ "vsize": 254,
+ "http": 400,
+ "reply": "sendrawtransaction RPC error: {\"code\":-25,\"message\":\"bad-txns-inputs-missingorspent\"}"
+}

@@ -17,8 +17,11 @@ Scope:
     * P2TR verifier for key-path and script-path witnesses
 
 Design rules:
-    - no third-party runtime dependencies. coincurve and embit appear
-      only in the optional cross-checks in test_vectors.py.
+    - no third-party runtime dependencies. (The bundle reviewed on
+      2026-12-16 did not include test_vectors.py; verify/check_vectors.py
+      checks this module against the official BIP-340/341 vectors instead.)
+    - pure Python and NOT constant time: for prototypes and test vectors
+      only, never for keys that hold real money.
     - failures raise. Nothing passes silently.
     - every constant is taken from the BIP text, quoted next to its use.
 """
@@ -206,6 +209,8 @@ def taproot_tweak(internal_pub: bytes, merkle_root: bytes | None) -> tuple[bytes
     Ppt = lift_x(int.from_bytes(internal_pub, "big"))
     if Ppt is None:
         raise ValueError("bad internal key")
+    if int.from_bytes(t, "big") >= N:
+        raise ValueError("tweak is not below the curve order (BIP-341 taproot_tweak_pubkey)")
     Q = point_add(Ppt, point_mul(G, int.from_bytes(t, "big")))
     if Q is None:
         raise ValueError("tweak produced infinity")
@@ -502,7 +507,7 @@ class Tx:
         return Tx(self.version, self.locktime, [i.clone() for i in self.inputs], [o.clone() for o in self.outputs])
 
     def __repr__(self):
-        return f"Tx(v{self.version} v{self.version}, {len(self.inputs)}in/{len(self.outputs)}out, vsize={self.vsize()}, txid={self.txid()[::-1].hex()[:12]})"
+        return f"Tx(v{self.version}, {len(self.inputs)}in/{len(self.outputs)}out, vsize={self.vsize()}, txid={self.txid()[::-1].hex()[:12]})"
 
 
 # --------------------------------------------------------------------------------------
@@ -534,16 +539,17 @@ def taproot_sighash(
     _return_msg: bool = False,
 ) -> bytes:
     """BIP-341 SigMsg. ext_flag=1 selects tapscript. With _return_msg the
-        epoch byte is omitted, which is the form the test vectors compare
-        against."""
+        epoch byte is omitted. Note: the official BIP-341 vectors' "sigMsg"
+        field DOES include the leading epoch byte 0x00, so compare against
+        b"\x00" + this value."""
     assert len(prevouts) == len(tx.inputs)
     ht = hash_type
     anyone = bool(ht & SIGHASH_ANYONECANPAY)
     out_type = ht & 0x03
     is_default = ht == SIGHASH_DEFAULT
 
-    # BIP-342 also permits a 64-byte signature (SIGHASH_DEFAULT) in tapscript.
-    if ext_flag == 0 and ht not in (0x00, 0x01, 0x02, 0x03, 0x81, 0x82, 0x83):
+    # BIP-341 hash_type rule, which BIP-342 applies to tapscript as well.
+    if ht not in (0x00, 0x01, 0x02, 0x03, 0x81, 0x82, 0x83):
         raise ValueError("invalid hash_type")
 
     ss = b""
@@ -760,7 +766,8 @@ def exec_tapscript(
         elif op == OP_CHECKSEQUENCEVERIFY:
             if not stack:
                 raise ScriptError("CSV empty")
-            v = csn(stack[-1], require_minimal=True)  # tapscript: minimal encoding enforced
+            # BIP-112: the CSV operand may be up to 5 bytes (CScriptNum(..., 5)).
+            v = csn(stack[-1], require_minimal=True, max_len=5)
             if v < 0:
                 raise ScriptError("CSV negative")
             if v & BIP68_DISABLE:
@@ -825,22 +832,37 @@ def _enc_num(v: int) -> bytes:
 
 
 def _default_check_sig(tx, input_index, prevouts, sig, pub, leaf_hash, annex) -> bool:
-    if len(pub) != 32:
-        # tapscript: only key version 0x00 with a 32-byte key is in scope here.
-        return False
+    """BIP-342 signature check rules:
+    - empty public key: the script fails
+    - unknown public key type (not 32 bytes): success, for upgradability
+    - empty signature: push false
+    - any other signature that does not validate: the script fails
+    """
+    if len(pub) == 0:
+        raise ScriptError("empty public key")
     if len(sig) == 0:
         return False
+    if len(pub) != 32:
+        return True
     if len(sig) == 64:
         ht = SIGHASH_DEFAULT
     elif len(sig) == 65:
         ht = sig[64]
         sig = sig[:64]
+        if ht == SIGHASH_DEFAULT:
+            raise ScriptError("65-byte signature with hash_type 0x00")
     else:
-        return False
-    msg = taproot_sighash(
-        tx, input_index, prevouts, ht, ext_flag=1, annex=annex, leaf_hash=leaf_hash, key_version=0, codesep_pos=0xFFFFFFFF
-    )
-    return schnorr_verify(msg, pub, sig)
+        raise ScriptError("bad signature length")
+    try:
+        msg = taproot_sighash(
+            tx, input_index, prevouts, ht, ext_flag=1, annex=annex, leaf_hash=leaf_hash,
+            key_version=0, codesep_pos=0xFFFFFFFF,
+        )
+    except ValueError as exc:
+        raise ScriptError(str(exc)) from None
+    if not schnorr_verify(msg, pub, sig):
+        raise ScriptError("non-empty signature failed (BIP-342 NULLFAIL rule)")
+    return True
 
 
 # --------------------------------------------------------------------------------------
@@ -867,8 +889,13 @@ def verify_p2tr(tx: Tx, input_index: int, prevouts: list[TxOut], *, trace: list 
         if len(sig) not in (64, 65):
             raise ScriptError("bad keypath sig length")
         ht = SIGHASH_DEFAULT if len(sig) == 64 else sig[64]
+        if len(sig) == 65 and ht == SIGHASH_DEFAULT:
+            raise ScriptError("65-byte signature with hash_type 0x00")
         sig64 = sig[:64]
-        msg = taproot_sighash(tx, input_index, prevouts, ht, ext_flag=0, annex=annex)
+        try:
+            msg = taproot_sighash(tx, input_index, prevouts, ht, ext_flag=0, annex=annex)
+        except ValueError as exc:
+            raise ScriptError(str(exc)) from None
         ok = schnorr_verify(msg, out_key, sig64)
         if trace is not None:
             trace.append(f"keypath verify = {ok}")

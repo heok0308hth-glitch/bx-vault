@@ -1,0 +1,7 @@
+{
+ "label": "cancel",
+ "txid": "940d1fb790d44750511736ba38422cb48248fc0e6b94391cbf7250a65c0e6560",
+ "vsize": 137,
+ "http": 400,
+ "reply": "sendrawtransaction RPC error: {\"code\":-25,\"message\":\"bad-txns-inputs-missingorspent\"}"
+}

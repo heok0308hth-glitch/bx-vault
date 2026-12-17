@@ -1,0 +1,293 @@
+Bitcoin Core starting
+Bitcoin Core starting
+################ signet mode: build, verify, public reads, node reads
+========================================================================================
+BX-Vault / signet: hrp tb, note tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk, funding from placeholder
+========================================================================================
+  no coins were supplied: every transaction below is built and verified, and none is sent
+  OK S1 the note address is Signet `tb1p`, and its script is the note script
+      tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk -> hrp=tb witver=1 program=3941d67f2e3a5516... spk=51203941d67f2e3a... (mainnet string would be bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je)
+  OK S3 the deposit signature verifies (user key path, SIGHASH_ALL)
+      254 vB, fee 500 sat (1.97 sat/vB), note vout 0 = 100,000 sat, float 500 x2 = 1000 sat (1.00% of the note), P2A vout 3 = 240 sat, phone change vout 4 = 18260 sat
+  OK S3b the deposit is v3 (TRUC) with exactly one P2A anchor and no other dust
+      version=3 outputs=5 values=[100000, 500, 500, 240, 18260]
+  OK S5 the cancel verifies on the cold leaf with ANYONECANPAY|ALL (0x81)
+      137 vB, hash_type=0x81, 1 input / 1 output, pays 99,500 sat to tb1p5eyecmu3t604u22lveradx72pkl7n3sv0taza3zne5nv32448cqstfe7l7
+  OK S5b a tower can attach its own fee input and the cold signature still verifies
+      195 vB with the tower input vs 137 vB without, signature bytes identical=True
+  OK S5c the same cancel signed SIGHASH_ALL stops verifying when the tower adds an input
+      both signatures are valid Schnorr signatures; the sighash flag decides whether the tower's fee input invalidates them: ALL -> the script fails (NULLFAIL), ANYONECANPAY|ALL -> still valid
+  OK S6 R1 verifies on the cold leaf: v3, fee 0, 0-sat P2A, nSequence = spacing
+      150 vB, fee 0, note 100,000 sat in and out, P2A 0 sat, nSequence=72 (BIP-68; no OP_CSV in the note script)
+  OK S6b R1's txid is fixed before the deposit it spends reaches any mempool
+      R1 c2135eb5b4cd6ae6e354afadce49c35e50750203ddf6c5b683f368cb75319266 spends 0a3f29f1387358e85b1427d1ec5d0c4fc7c64b0847384d230e9763cc4e3adcc5:0, so the cold key can sign the whole chain at deposit time and go offline
+  OK S6c the anchor child is v3, under the 1,000-vB TRUC child limit, and signs its own input
+      153 vB, package 303 vB at 1.00 sat/vB (child pays 303 sat), P2A input witness is empty on purpose
+  OK S7 C1 cancels stage 1's note output and verifies, ANYONECANPAY|ALL
+      137 vB, spends R1 c2135eb5b4cd6ae6e354afadce49c35e50750203ddf6c5b683f368cb75319266:0, pays 99,500 sat - a cancel per stage, because each stage is a new outpoint
+  OK S8 the delayed-hot spend carries a valid signature and is still not final
+      138 vB, signature verifies=True, at hc+1 elapsed 1 vs required 144 -> refused, at hc+144 elapsed 144 vs required 144 -> final
+  OK P1 the public signet index answers with a chain height and feerates
+      tip=335509 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}
+  OK P2 the public index resolves the deposit address
+      tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk: funded 0 sat over 0 tx, unspent 0 sat
+  OK P3 the public faucet pages answer (read only - no form is touched)
+      mempool.space/signet/faucet: http 200 asks=-; signetfaucet.com: http 0 asks=-; alt.signetfaucet.com: http 200 asks=address
+  OK S0 the node is in signet mode, and its relay floor is below the rate the kit pays
+      /Satoshi:32.1.0/ chain=signet height=0 challenge=51 minrelay=0.1 sat/vB mempoolminfee=0.1 sat/vB
+  OK S1 a signet node accepts the tb1p address and refuses the bc1p of the same key
+      tb1p valid=True spk matches=True; bc1p valid=False (Invalid or unsupported Segwit (Bech32) or Base58 enc)
+  OK V deposit: the node reads back our txid, vsize and version
+      0a3f29f1387358e8... vsize=254 (ours 254) version=3 weight=1013
+  OK V cancel: the node reads back our txid, vsize and version
+      7d56724bd9cf8654... vsize=137 (ours 137) version=3 weight=546
+  OK V R1: the node reads back our txid, vsize and version
+      c2135eb5b4cd6ae6... vsize=150 (ours 150) version=3 weight=598
+  OK V C1: the node reads back our txid, vsize and version
+      f1c0243fc73bbb20... vsize=137 (ours 137) version=3 weight=546
+  OK V anchor child: the node reads back our txid, vsize and version
+      93733940432482f5... vsize=153 (ours 153) version=3 weight=610
+  OK V delayed hot: the node reads back our txid, vsize and version
+      68e9ca8d3ec363d6... vsize=138 (ours 138) version=2 weight=551
+  OK V the node calls the P2A output an anchor rather than a witness program
+      vout 3 type=anchor value=2.4e-06 hex=51024e73
+  OK V the node reads R1's nSequence as the BIP-68 spacing and its 0-value output
+      sequence=72 0-value vouts=[1] vsize=150
+  OK V the node reaches a per-transaction verdict on all four
+      deposit: allowed=False missing-inputs; cancel: allowed=False missing-inputs; R1: allowed=False missing-inputs; anchor child: allowed=False missing-inputs | 'missing-inputs' is before policy: on a node without coins it says only that CheckTransaction passed
+
+=== signet E2E: 25/25 checks passed ===
+    sizes: {'deposit': 254, 'cancel': 137, 'cancel_with_tower_input': 195, 'refresh_r1': 150, 'anchor_child': 153, 'package': 303, 'stage_cancel': 137, 'delayed_hot': 138}
+    wrote docs/signet-results-node.json
+################ signet policy, with coins and a miner
+========================================================================================
+BX-Vault / signet: hrp tb, note tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk, funding from coinbase
+========================================================================================
+  OK S1 the note address is Signet `tb1p`, and its script is the note script
+      tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk -> hrp=tb witver=1 program=3941d67f2e3a5516... spk=51203941d67f2e3a... (mainnet string would be bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je)
+  OK S3 the deposit signature verifies (user key path, SIGHASH_ALL)
+      254 vB, fee 500 sat (1.97 sat/vB), note vout 0 = 100,000 sat, float 500 x2 = 1000 sat (1.00% of the note), P2A vout 3 = 240 sat, phone change vout 4 = 4999898260 sat
+  OK S3b the deposit is v3 (TRUC) with exactly one P2A anchor and no other dust
+      version=3 outputs=5 values=[100000, 500, 500, 240, 4999898260]
+  OK S5 the cancel verifies on the cold leaf with ANYONECANPAY|ALL (0x81)
+      137 vB, hash_type=0x81, 1 input / 1 output, pays 99,500 sat to tb1p5eyecmu3t604u22lveradx72pkl7n3sv0taza3zne5nv32448cqstfe7l7
+  OK S5b a tower can attach its own fee input and the cold signature still verifies
+      195 vB with the tower input vs 137 vB without, signature bytes identical=True
+  OK S5c the same cancel signed SIGHASH_ALL stops verifying when the tower adds an input
+      both signatures are valid Schnorr signatures; the sighash flag decides whether the tower's fee input invalidates them: ALL -> the script fails (NULLFAIL), ANYONECANPAY|ALL -> still valid
+  OK S6 R1 verifies on the cold leaf: v3, fee 0, 0-sat P2A, nSequence = spacing
+      150 vB, fee 0, note 100,000 sat in and out, P2A 0 sat, nSequence=72 (BIP-68; no OP_CSV in the note script)
+  OK S6b R1's txid is fixed before the deposit it spends reaches any mempool
+      R1 830f7aa021b46078c8f518312819c5b7504876c1f6b11e159cf935670fedf964 spends 17d2c71cf15a6a887063727bac62eefb8623f5f63a3274e629c11b7e252b881c:0, so the cold key can sign the whole chain at deposit time and go offline
+  OK S6c the anchor child is v3, under the 1,000-vB TRUC child limit, and signs its own input
+      153 vB, package 303 vB at 1.00 sat/vB (child pays 303 sat), P2A input witness is empty on purpose
+  OK S7 C1 cancels stage 1's note output and verifies, ANYONECANPAY|ALL
+      137 vB, spends R1 830f7aa021b46078c8f518312819c5b7504876c1f6b11e159cf935670fedf964:0, pays 99,500 sat - a cancel per stage, because each stage is a new outpoint
+  OK S8 the delayed-hot spend carries a valid signature and is still not final
+      138 vB, signature verifies=True, at hc+1 elapsed 1 vs required 144 -> refused, at hc+144 elapsed 144 vs required 144 -> final
+  OK P1 the public signet index answers with a chain height and feerates
+      tip=335509 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}
+  OK P2 the public index resolves the deposit address
+      tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk: funded 0 sat over 0 tx, unspent 0 sat
+  OK P3 the public faucet pages answer (read only - no form is touched)
+      mempool.space/signet/faucet: http 200 asks=-; signetfaucet.com: http 0 asks=-; alt.signetfaucet.com: http 200 asks=address
+  OK V deposit: the node reads back our txid, vsize and version
+      17d2c71cf15a6a88... vsize=254 (ours 254) version=3 weight=1013
+  OK V cancel: the node reads back our txid, vsize and version
+      4725337293c3d6d0... vsize=137 (ours 137) version=3 weight=546
+  OK V R1: the node reads back our txid, vsize and version
+      830f7aa021b46078... vsize=150 (ours 150) version=3 weight=598
+  OK V C1: the node reads back our txid, vsize and version
+      515c4634155e2ae0... vsize=137 (ours 137) version=3 weight=546
+  OK V anchor child: the node reads back our txid, vsize and version
+      b81abbf2e5743970... vsize=153 (ours 153) version=3 weight=610
+  OK V delayed hot: the node reads back our txid, vsize and version
+      600adbce756b6561... vsize=138 (ours 138) version=2 weight=551
+  OK V the node calls the P2A output an anchor rather than a witness program
+      vout 3 type=anchor value=2.4e-06 hex=51024e73
+  OK V the node reads R1's nSequence as the BIP-68 spacing and its 0-value output
+      sequence=72 0-value vouts=[1] vsize=150
+  OK V the node reaches a per-transaction verdict on all four
+      deposit: allowed=True ; cancel: allowed=False missing-inputs; R1: allowed=False missing-inputs; anchor child: allowed=False missing-inputs | 'missing-inputs' is before policy: on a node without coins it says only that CheckTransaction passed
+  OK K0 the oracle is strict: a 100-sat P2TR output is refused as dust
+      allowed=False reason=dust (a node with -acceptnonstdtxn=1 would relay it, so this run really is signet's policy)
+  OK K0b a 0-sat P2A anchor in the deposit is refused as dust, so the deposit carries 240
+      0-sat anchor variant: allowed=False reason=dust; 240-sat variant: (True, '')
+  OK K1 the deposit is standard under signet's policy (240-sat P2A anchor)
+      allowed=True reason=- vsize=254
+  OK K2 the deposit confirms and the note on chain is the note we built
+      17d2c71cf15a6a88... at height 103, note 100,000 sat, spk matches=True
+  OK K3 the pre-signed cancel is standard and accepted while the note is unspent
+      allowed=True reason=- vsize=137 fee=500 sat
+  OK K4 R1 on its own is not relayable: it is a package member, not a transaction
+      at hc+0 testmempoolaccept says non-BIP68-final (fee 0, and the 0-sat P2A output is only dust-exempt inside its package)
+  OK K4b the package two blocks early is refused as non-BIP68-final
+      at hc+70: package_msg=transaction failed errors=['non-BIP68-final', 'bad-txns-inputs-missingorspent'] - the mempool judges BIP-68 against tip+1, so the last refusing tip is hc+70 and the first accepting tip is hc+71
+  OK K5 [R1, child] is accepted as a 1P1C package under signet's policy
+      package_msg=success err=None per-tx errors=[] package=303 vB, child pays 303 sat
+  OK K6 the package mines: the note keeps its amount and the anchor child confirms
+      R1 830f7aa021b46078... conf=1 note=100,000 sat, child conf=1, 0-sat outputs on chain=[1]
+  OK K7 the delayed-hot spend of the live note is refused before maturity
+      allowed=False reason=non-BIP68-final nSequence=144, signature verifies locally=True, tip=175 (stage 1 confirmed at hc+72, 144 is the delay)
+  OK K8 the deposit-level cancel is now inert (its outpoint is spent) - one cancel per stage
+      allowed=False reason=missing-inputs
+  OK K9 stage 1's cancel is accepted at the new outpoint
+      allowed=True reason=- vsize=137
+  OK K10 stage 1's cancel confirms and takes the note
+      515c4634155e2ae0... conf=1 vsize=137 height=176
+
+=== signet E2E: 36/36 checks passed ===
+    sizes: {'deposit': 254, 'cancel': 137, 'cancel_with_tower_input': 195, 'refresh_r1': 150, 'anchor_child': 153, 'package': 303, 'stage_cancel': 137, 'delayed_hot': 138}
+    wrote docs/signet-results-strict.json
+################ dry run, every tier
+========================================================================================
+Signet dry run: build, sign, verify, then ask a node
+========================================================================================
+  OK [offline] the note address is bech32m v1 under hrp `tb` with a 32-byte program
+      tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk (mainnet form bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je)
+  OK [offline] the P2A anchor script is BIP-433's OP_1 <0x4e73>, and a 0-value one is its own case
+      51024e73 - 4 bytes, so it is not a witness program that anyone can spend
+  OK [offline] the deposit's txid is sha256d of its witness-free serialization
+      txid 3e9f4ab3015fcb76392a548d441c0c88d962bfaa282425019e64dd75f7f5155d wtxid 0a8971d966199bb809fed05f14a5a613007e83738d4fcfe72cac5fcb7e12fccc vsize 254 weight 1013
+  OK [offline] the deposit is 254 vB for 1 in / 5 out, as the table says
+      vsize=254 outputs=[100000, 500, 500, 240, 18260] version=3
+  OK [offline] the deposit's key-path signature verifies against a recomputed BIP-341 sighash
+      SIGHASH_ALL over the whole transaction, key path, tweaked key, sig=1462e5ba2d374711...
+  OK [offline] one flipped bit in the deposit signature fails it
+      the verifier rejects the tampered signature (BIP-340 challenge mismatch)
+  OK [offline] one satoshi moved between outputs fails the same signature
+      SIGHASH_ALL commits to every output value, so the signature no longer verifies
+  OK [offline] the cancel is 137 vB and its tapscript signature covers ANYONECANPAY|ALL
+      vsize=137 hash_type=0x81 leaf=cold (20da447b4ccafbc475790e12feff53d68a3005618b97082ddcab82873e97382afdac)
+  OK [offline] the same signature still covers the input after a tower input is attached
+      195 vB with the tower input, signature byte-identical=True
+  OK [offline] R1 is 150 vB, v3, fee 0, note in and out unchanged, 0-sat P2A at vout 1
+      vsize=150 note 100,000 sat -> same script 51203941d67f2e3a...
+  OK [offline] R1's cold signature verifies against a recomputed sighash and pins nSequence=72
+      nSequence=72 (BIP-68 relative lock-time, consensus on the input, no OP_CSV in the script)
+  OK [offline] changing nSequence breaks R1's signature, so a stage's spacing cannot be edited
+      the sequence is signed, which is why the spacing is a commitment and not a hint
+  OK [offline] the anchor child is 153 vB, v3, under the 1,000-vB TRUC limit, package 303 vB
+      child=153 vB, package=303 vB, child fee=303 sat = 1.00 sat/vB, P2A input witness empty
+  OK [offline] the child's phone-key signature verifies against its own recomputed sighash
+      key path on the deposit's change output, SIGHASH_ALL
+  OK [offline] the delayed-hot spend (138 vB) is signed correctly and is not final before 144
+      vsize=138 nSequence=144: hc+1 refused, hc+144 final
+  OK [offline] the whole flow is deterministic: same funding, same five txids
+      3e9f4ab3015f b419d1d68665 e08a84ab7657 ae461744087f 6e72c86a672a
+  OK S0 the node is in signet mode, and its relay floor is below the rate the kit pays
+      /Satoshi:32.1.0/ chain=signet height=0 challenge=51 minrelay=0.1 sat/vB mempoolminfee=0.1 sat/vB
+  OK S1 a signet node accepts the tb1p address and refuses the bc1p of the same key
+      tb1p valid=True spk matches=True; bc1p valid=False (Invalid or unsupported Segwit (Bech32) or Base58 enc)
+  OK V deposit: the node reads back our txid, vsize and version
+      3e9f4ab3015fcb76... vsize=254 (ours 254) version=3 weight=1013
+  OK V cancel: the node reads back our txid, vsize and version
+      b419d1d686654aef... vsize=137 (ours 137) version=3 weight=546
+  OK V R1: the node reads back our txid, vsize and version
+      e08a84ab765739be... vsize=150 (ours 150) version=3 weight=598
+  OK V C1: the node reads back our txid, vsize and version
+      ae461744087ff93c... vsize=137 (ours 137) version=3 weight=546
+  OK V anchor child: the node reads back our txid, vsize and version
+      6e72c86a672ad9ca... vsize=153 (ours 153) version=3 weight=610
+  OK V delayed hot: the node reads back our txid, vsize and version
+      7f6439126e39beec... vsize=138 (ours 138) version=2 weight=551
+  OK V the node calls the P2A output an anchor rather than a witness program
+      vout 3 type=anchor value=2.4e-06 hex=51024e73
+  OK V the node reads R1's nSequence as the BIP-68 spacing and its 0-value output
+      sequence=72 0-value vouts=[1] vsize=150
+  OK V the node reaches a per-transaction verdict on all four
+      deposit: allowed=False missing-inputs; cancel: allowed=False missing-inputs; R1: allowed=False missing-inputs; anchor child: allowed=False missing-inputs | 'missing-inputs' is before policy: on a node without coins it says only that CheckTransaction passed
+  OK [artifact] docs/signet-results.json: the reported sizes equal the recomputed ones
+      report={'deposit': 254, 'cancel': 137, 'cancel_with_tower_input': 195, 'refresh_r1': 150, 'anchor_child': 153, 'package': 303, 'stage_cancel': 137, 'delayed_hot': 138} recomputed={'deposit': 254, 'cancel': 137, 'refresh_r1': 150, 'anchor_child': 153, 'package': 303, 'stage_cancel': 137, 'delayed_hot': 138, 'cancel_with_tower_input': 195}
+
+=== signet dry run: 28/28 passed across artifact, node:signet, offline ===
+    wrote docs/signet-dryrun-results.json
+################ dry run, with the mined tier
+========================================================================================
+Signet dry run: build, sign, verify, then ask a node
+========================================================================================
+  OK [offline] the note address is bech32m v1 under hrp `tb` with a 32-byte program
+      tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk (mainnet form bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je)
+  OK [offline] the P2A anchor script is BIP-433's OP_1 <0x4e73>, and a 0-value one is its own case
+      51024e73 - 4 bytes, so it is not a witness program that anyone can spend
+  OK [offline] the deposit's txid is sha256d of its witness-free serialization
+      txid 3e9f4ab3015fcb76392a548d441c0c88d962bfaa282425019e64dd75f7f5155d wtxid 0a8971d966199bb809fed05f14a5a613007e83738d4fcfe72cac5fcb7e12fccc vsize 254 weight 1013
+  OK [offline] the deposit is 254 vB for 1 in / 5 out, as the table says
+      vsize=254 outputs=[100000, 500, 500, 240, 18260] version=3
+  OK [offline] the deposit's key-path signature verifies against a recomputed BIP-341 sighash
+      SIGHASH_ALL over the whole transaction, key path, tweaked key, sig=1462e5ba2d374711...
+  OK [offline] one flipped bit in the deposit signature fails it
+      the verifier rejects the tampered signature (BIP-340 challenge mismatch)
+  OK [offline] one satoshi moved between outputs fails the same signature
+      SIGHASH_ALL commits to every output value, so the signature no longer verifies
+  OK [offline] the cancel is 137 vB and its tapscript signature covers ANYONECANPAY|ALL
+      vsize=137 hash_type=0x81 leaf=cold (20da447b4ccafbc475790e12feff53d68a3005618b97082ddcab82873e97382afdac)
+  OK [offline] the same signature still covers the input after a tower input is attached
+      195 vB with the tower input, signature byte-identical=True
+  OK [offline] R1 is 150 vB, v3, fee 0, note in and out unchanged, 0-sat P2A at vout 1
+      vsize=150 note 100,000 sat -> same script 51203941d67f2e3a...
+  OK [offline] R1's cold signature verifies against a recomputed sighash and pins nSequence=72
+      nSequence=72 (BIP-68 relative lock-time, consensus on the input, no OP_CSV in the script)
+  OK [offline] changing nSequence breaks R1's signature, so a stage's spacing cannot be edited
+      the sequence is signed, which is why the spacing is a commitment and not a hint
+  OK [offline] the anchor child is 153 vB, v3, under the 1,000-vB TRUC limit, package 303 vB
+      child=153 vB, package=303 vB, child fee=303 sat = 1.00 sat/vB, P2A input witness empty
+  OK [offline] the child's phone-key signature verifies against its own recomputed sighash
+      key path on the deposit's change output, SIGHASH_ALL
+  OK [offline] the delayed-hot spend (138 vB) is signed correctly and is not final before 144
+      vsize=138 nSequence=144: hc+1 refused, hc+144 final
+  OK [offline] the whole flow is deterministic: same funding, same five txids
+      3e9f4ab3015f b419d1d68665 e08a84ab7657 ae461744087f 6e72c86a672a
+  (the node at http://btc:btc@127.0.0.1:18543 reports chain=regtest; signet-only checks skipped)
+  (funding the flow from a coinbase at 5066585e7c793ab2..., coinbase)
+  OK V deposit: the node reads back our txid, vsize and version
+      40e69c9dfa39c8d1... vsize=254 (ours 254) version=3 weight=1013
+  OK V cancel: the node reads back our txid, vsize and version
+      a053ac0ad79b31de... vsize=137 (ours 137) version=3 weight=546
+  OK V R1: the node reads back our txid, vsize and version
+      975bd07d05eecb1f... vsize=150 (ours 150) version=3 weight=598
+  OK V C1: the node reads back our txid, vsize and version
+      74155201b3471d2b... vsize=137 (ours 137) version=3 weight=546
+  OK V anchor child: the node reads back our txid, vsize and version
+      467e548144eec53d... vsize=153 (ours 153) version=3 weight=610
+  OK V delayed hot: the node reads back our txid, vsize and version
+      0fa00e4056139746... vsize=138 (ours 138) version=2 weight=551
+  OK V the node calls the P2A output an anchor rather than a witness program
+      vout 3 type=anchor value=2.4e-06 hex=51024e73
+  OK V the node reads R1's nSequence as the BIP-68 spacing and its 0-value output
+      sequence=72 0-value vouts=[1] vsize=150
+  OK V the node reaches a per-transaction verdict on all four
+      deposit: allowed=True ; cancel: allowed=False missing-inputs; R1: allowed=False missing-inputs; anchor child: allowed=False missing-inputs | 'missing-inputs' is before policy: on a node without coins it says only that CheckTransaction passed
+  OK K0 the oracle is strict: a 100-sat P2TR output is refused as dust
+      allowed=False reason=dust (a node with -acceptnonstdtxn=1 would relay it, so this run really is signet's policy)
+  OK K0b a 0-sat P2A anchor in the deposit is refused as dust, so the deposit carries 240
+      0-sat anchor variant: allowed=False reason=dust; 240-sat variant: (True, '')
+  OK K1 the deposit is standard under signet's policy (240-sat P2A anchor)
+      allowed=True reason=- vsize=254
+  OK K2 the deposit confirms and the note on chain is the note we built
+      40e69c9dfa39c8d1... at height 279, note 100,000 sat, spk matches=True
+  OK K3 the pre-signed cancel is standard and accepted while the note is unspent
+      allowed=True reason=- vsize=137 fee=500 sat
+  OK K4 R1 on its own is not relayable: it is a package member, not a transaction
+      at hc+0 testmempoolaccept says non-BIP68-final (fee 0, and the 0-sat P2A output is only dust-exempt inside its package)
+  OK K4b the package two blocks early is refused as non-BIP68-final
+      at hc+70: package_msg=transaction failed errors=['non-BIP68-final', 'bad-txns-inputs-missingorspent'] - the mempool judges BIP-68 against tip+1, so the last refusing tip is hc+70 and the first accepting tip is hc+71
+  OK K5 [R1, child] is accepted as a 1P1C package under signet's policy
+      package_msg=success err=None per-tx errors=[] package=303 vB, child pays 303 sat
+  OK K6 the package mines: the note keeps its amount and the anchor child confirms
+      R1 975bd07d05eecb1f... conf=1 note=100,000 sat, child conf=1, 0-sat outputs on chain=[1]
+  OK K7 the delayed-hot spend of the live note is refused before maturity
+      allowed=False reason=non-BIP68-final nSequence=144, signature verifies locally=True, tip=351 (stage 1 confirmed at hc+72, 144 is the delay)
+  OK K8 the deposit-level cancel is now inert (its outpoint is spent) - one cancel per stage
+      allowed=False reason=missing-inputs
+  OK K9 stage 1's cancel is accepted at the new outpoint
+      allowed=True reason=- vsize=137
+  OK K10 stage 1's cancel confirms and takes the note
+      74155201b3471d2b... conf=1 vsize=137 height=352
+  OK [artifact] docs/signet-results.json: the reported sizes equal the recomputed ones
+      report={'deposit': 254, 'cancel': 137, 'cancel_with_tower_input': 195, 'refresh_r1': 150, 'anchor_child': 153, 'package': 303, 'stage_cancel': 137, 'delayed_hot': 138} recomputed={'deposit': 254, 'cancel': 137, 'refresh_r1': 150, 'anchor_child': 153, 'package': 303, 'stage_cancel': 137, 'delayed_hot': 138, 'cancel_with_tower_input': 195}
+
+=== signet dry run: 39/39 passed across artifact, node:regtest, offline ===
+    wrote docs/signet-dryrun-strict-results.json
+Bitcoin Core stopping
+Bitcoin Core stopping

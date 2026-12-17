@@ -1,0 +1,105 @@
+{
+ "tests": [
+  {
+   "name": "Y0 whole chain signed against a deposit txid that is not yet on chain",
+   "ok": true,
+   "detail": "cold signatures at deposit=6 (3 refreshes + 3 cancels), deposit txid 3d5c7ca56814cdaa..., R1 txid 3afb438668f6842b..."
+  },
+  {
+   "name": "Y0b deposit confirmed, the pre-signed prevout exists",
+   "ok": true,
+   "detail": "height 849, note 1,000,000 sat, spk=51203941d67f2e3a5516..."
+  },
+  {
+   "name": "Y1 [R1 + P2A CPFP child] accepted as a 1P1C package with no cold signature",
+   "ok": true,
+   "detail": "package_msg=success err=None | child 153 vB pays 303 sat, package 303 vB = 1.00 sat/vB | cold signatures during push=0"
+  },
+  {
+   "name": "Y1b R1 mined under the txid the cold key signed, note script unchanged",
+   "ok": true,
+   "detail": "txid 3afb438668f6842b10425adc760f483b81ceaf2d5f2a3192c8d0947795c9ad1e conf=1 note=1,000,000 sat (was 1,000,000), anchor spk=51024e73"
+  },
+  {
+   "name": "Y2 R2 (spends R1's output) accepted and mined, still the same note script",
+   "ok": true,
+   "detail": "package_msg=success err=None | R2 f6ae9983aa586c4d93e8... conf=1 note=1,000,000 sat, input spends R1=3afb438668f6842b..."
+  },
+  {
+   "name": "Y3 after the refresh the hot key's delayed spend is rejected again (delay reset)",
+   "ok": true,
+   "detail": "tip=1063 (= R2 height 921 + 142), deposit was 214 blocks ago, reason=non-BIP68-final"
+  },
+  {
+   "name": "Y3b and it is accepted once R2 itself is 144 blocks old (mempool uses tip+1)",
+   "ok": true,
+   "detail": "tip=1064 = R2+143, allowed=True"
+  },
+  {
+   "name": "Y4 the pre-signed cancel for the current stage is accepted with no new cold signature",
+   "ok": true,
+   "detail": "C2 39e70ae1873776fbcdac... 137 vB fee 500 sat, allowed=True, cold signatures since the first deposit=0"
+  },
+  {
+   "name": "Y5 package RBF: a pre-signed 0-fee refresh displaces the thief's v2 spend, already in the mempool",
+   "ok": true,
+   "detail": "1 sat/vB (fee 303) -> package RBF failed: insufficient anti-DoS fees, rejecting replacement a908a85fb6fefb718af2bce5352cdaaff8df513fa4ca710169dc45de5eafafb0, less fees than conflicting txs; 0.00000303 < 0.00002; 2 sat/vB (fee 606) -> package RBF failed: insufficient anti-DoS fees, rejecting replacement 99b9b73df12227fda1eca4e7ac78b2a6787b6a7258f9f4737ef5689ac15c0b75, less fees than conflicting txs; 0.00000606 < 0.00002; 5 sat/vB (fee 1515) -> package RBF failed: insufficient anti-DoS fees, rejecting replacement a461cb102396530aea7c7fc794b3072b2ebaa2f68b0427dccd1fa329e6cbc70f, less fees than conflicting txs; 0.00001515 < 0.00002; 10 sat/vB (fee 3030) -> package RBF failed: insufficient feerate: does not improve feerate diagram; 20 sat/vB (fee 6060) -> success | no pinning child on the thief's side; with one, X3 measured 88,127 sat of cancellation"
+  },
+  {
+   "name": "Y6 refresh at the last block where the thief is still locked out: no race to lose",
+   "ok": true,
+   "detail": "tip=1556 = deposit+142: thief False (non-BIP68-final), refresh package success at 1.0 sat/vB"
+  },
+  {
+   "name": "Y6b the refresh confirms and the thief's transaction is dead for good",
+   "ok": true,
+   "detail": "R1 140de3076bf291b3eb20... conf=1, thief now False (missing-inputs)"
+  },
+  {
+   "name": "Y7 one block late: the 1 sat/vB refresh is relayed, but the thief can replace it (measured)",
+   "ok": true,
+   "detail": "tip=1803; refresh package ok, thief's 2,000 sat / 14.5 sat/vB against the package's 1 sat/vB -> True (-). Whoever confirms first wins, so the deadline is one block sharp."
+  },
+  {
+   "name": "Y8 R2 cannot be pushed while R1 is unconfirmed (R1 already has its anchor child)",
+   "ok": true,
+   "detail": "[R1+child]=success; then [R2+child] -> transaction failed | TRUC-violation, tx 478fdba07fcae2d8ec2dbd09b180d6b82097b5564d1c5e4b2fcc6f55cb89e714 (wtxid=486e1d66ef4e794c1440c809ee4baa26851ccd71922c6fefa0e7d925b1311349) would exceed descendant count limit"
+  }
+ ],
+ "core_version": "/Satoshi:32.1.0/",
+ "y5_rows": [
+  {
+   "feerate": 1.0,
+   "fee": 303,
+   "msg": "package RBF failed: insufficient anti-DoS fees, rejecting replacement a908a85fb6fefb718af2bce5352cdaaff8df513fa4ca710169dc45de5eafafb0, less fees than conflicting txs; 0.00000303 < 0.00002",
+   "err": null
+  },
+  {
+   "feerate": 2.0,
+   "fee": 606,
+   "msg": "package RBF failed: insufficient anti-DoS fees, rejecting replacement 99b9b73df12227fda1eca4e7ac78b2a6787b6a7258f9f4737ef5689ac15c0b75, less fees than conflicting txs; 0.00000606 < 0.00002",
+   "err": null
+  },
+  {
+   "feerate": 5.0,
+   "fee": 1515,
+   "msg": "package RBF failed: insufficient anti-DoS fees, rejecting replacement a461cb102396530aea7c7fc794b3072b2ebaa2f68b0427dccd1fa329e6cbc70f, less fees than conflicting txs; 0.00001515 < 0.00002",
+   "err": null
+  },
+  {
+   "feerate": 10.0,
+   "fee": 3030,
+   "msg": "package RBF failed: insufficient feerate: does not improve feerate diagram",
+   "err": null
+  },
+  {
+   "feerate": 20.0,
+   "fee": 6060,
+   "msg": "success",
+   "err": null
+  }
+ ],
+ "cold_signatures_total": 11,
+ "cold_signatures_at_deposit": 6,
+ "note_value": 1000000
+}

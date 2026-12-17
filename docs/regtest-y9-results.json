@@ -1,0 +1,185 @@
+{
+ "tests": [
+  {
+   "name": "Y9a 0-fee v3 refresh with a 0-sat P2A output accepted in a 1P1C package (ephemeral dust)",
+   "ok": true,
+   "detail": "R1 150 vB fee 0, P2A value 0 sat; alone: allowed=False (min relay fee not met); package: success  err=None | child 153 vB pays 303 sat over 303 vB = 1.00 sat/vB"
+  },
+  {
+   "name": "Y9a2 the 0-sat anchor refreshes on chain: note value unchanged, child confirmed",
+   "ok": true,
+   "detail": "R1 conf=1, note 1,000,000 -> 1,000,000 sat (was 999,760 with the 240-sat anchor), 0-sat outputs on chain=1, child conf=1"
+  },
+  {
+   "name": "Y9a3 the next stage with a 0-sat anchor also packages and confirms",
+   "ok": true,
+   "detail": "R2 success  err=None | conf=1, note=1,000,000 sat, input spends R1=b1927a7d1208f149..."
+  },
+  {
+   "name": "Y9b a child can be bumped block after block (v3 is replaceable without signalling)",
+   "ok": true,
+   "detail": "pushed at tip 591 = hc+100 (deadline push_by_tip 591, last safe block 634): 1 sat/vB/303 sat; 5 sat/vB/1515 sat; 9 sat/vB/2727 sat; 13 sat/vB/3939 sat; 17 sat/vB/5151 sat; 21 sat/vB/6363 sat | final child in mempool=True"
+  },
+  {
+   "name": "Y9b2 the bumped package confirms, and the note survived at full value",
+   "ok": true,
+   "detail": "R1 conf=1 at height 597 (hc=491, so 106 blocks after the deposit, deadline 634), child conf=1, note=1,000,000 sat"
+  },
+  {
+   "name": "Y9d a stolen chain cannot burn faster than the BIP-68 spacing in each stage (no OP_CSV)",
+   "ok": true,
+   "detail": "R1 package success  err=None; D_MIN_REFRESH=36: R1 mined at 736; R2 (nSequence=36, no OP_CSV in the note script) package refused at R1+1 (non-BIP68-final; bad-txns-inputs-missingorspent) and R1+34 (non-BIP68-final; bad-txns-inputs-missingorspent), accepted at tip R1+35 (mempool judges tip+1) -> earliest minable block R1+36"
+  },
+  {
+   "name": "Y9e spacing = the refresh interval makes the burn longer than the horizon it covers",
+   "ok": true,
+   "detail": "spacing 72: R2 package refused at R1+70 (non-BIP68-final; bad-txns-inputs-missingorspent), accepted at R1+71 (minable R1+72): success | 730 stages x 72 = 52,560 blocks of horizon; a burn without spacing is 873 blocks (6.06 days), with spacing 52,632 (365.5 days) > horizon"
+  },
+  {
+   "name": "Y9f the spacing holds at consensus level, not just in the mempool",
+   "ok": true,
+   "detail": "deposit at 1121; a hand-built block with R1 at tip 1122 -> REJECTED bad-txns-nonfinal, contains a non-BIP68-final transaction feb8760c8f9b07701563a17209a80a988439ae78eb82200b6290 | at tip 1156 the same raw transaction is mined (block 06ee6ba6b004c1de..., conf=1, note=1,000,000 sat)"
+  }
+ ],
+ "core_version": "/Satoshi:32.1.0/",
+ "y9a": {
+  "note_value": 1000000,
+  "note_after_two_stages": 1000000,
+  "legacy_anchor_leak_per_year_sat": 175200,
+  "anchor_leak_per_year_sat": 0
+ },
+ "y9b": {
+  "hc": 491,
+  "push_tip": 591,
+  "rows": [
+   {
+    "tip": 591,
+    "feerate_bid": 1.0,
+    "fee": 303,
+    "vsize": 303,
+    "submit": "submitpackage",
+    "msg": "success",
+    "ok": true
+   },
+   {
+    "tip": 592,
+    "feerate_bid": 5.0,
+    "fee": 1515,
+    "vsize": 303,
+    "submit": "replace child",
+    "msg": "replaced",
+    "ok": true
+   },
+   {
+    "tip": 593,
+    "feerate_bid": 9.0,
+    "fee": 2727,
+    "vsize": 303,
+    "submit": "replace child",
+    "msg": "replaced",
+    "ok": true
+   },
+   {
+    "tip": 594,
+    "feerate_bid": 13.0,
+    "fee": 3939,
+    "vsize": 303,
+    "submit": "replace child",
+    "msg": "replaced",
+    "ok": true
+   },
+   {
+    "tip": 595,
+    "feerate_bid": 17.0,
+    "fee": 5151,
+    "vsize": 303,
+    "submit": "replace child",
+    "msg": "replaced",
+    "ok": true
+   },
+   {
+    "tip": 596,
+    "feerate_bid": 21.0,
+    "fee": 6363,
+    "vsize": 303,
+    "submit": "replace child",
+    "msg": "replaced",
+    "ok": true
+   }
+  ],
+  "deadline": {
+   "confirmed_at": 491,
+   "delay": 144,
+   "margin_blocks": 42,
+   "push_by_tip": 591,
+   "push_by_tip_effective": 591,
+   "earliest_mine_height": null,
+   "last_safe_mine_height": 634,
+   "window_blocks": null,
+   "feasible": true
+  },
+  "confirmed_height": 597
+ },
+ "y9d": {
+  "spacing": 36,
+  "r1_height": 736,
+  "rows": [
+   {
+    "tip": 737,
+    "offset": 1,
+    "package_accepted": false,
+    "msg": "non-BIP68-final; bad-txns-inputs-missingorspent"
+   },
+   {
+    "tip": 770,
+    "offset": 34,
+    "package_accepted": false,
+    "msg": "non-BIP68-final; bad-txns-inputs-missingorspent"
+   },
+   {
+    "tip": 771,
+    "offset": 35,
+    "package_accepted": true,
+    "msg": "success"
+   }
+  ],
+  "r2_confirmed_height": 772,
+  "r2_confirmations": 1,
+  "note_value": 1000000
+ },
+ "y9e": {
+  "horizon": {
+   "stages": 730,
+   "refresh_blocks": 72,
+   "cover_blocks": 52560,
+   "cover_days": 365.0,
+   "cover_years": 1.0,
+   "stages_per_year": 730.0,
+   "cold_resign_window_blocks": 144,
+   "cold_resign_window_hours": 24.0
+  },
+  "burn_plain": {
+   "stages": 730,
+   "blocks_per_stage": 1,
+   "delay": 144,
+   "blocks_to_hot_spend": 873,
+   "days_to_hot_spend": 6.06,
+   "spacing_enforced_by": "nothing (one block per stage)"
+  },
+  "burn_strong": {
+   "stages": 730,
+   "blocks_per_stage": 72,
+   "delay": 144,
+   "blocks_to_hot_spend": 52632,
+   "days_to_hot_spend": 365.5,
+   "spacing_enforced_by": "BIP-68 nSequence"
+  }
+ },
+ "y9f": {
+  "deposit_height": 1121,
+  "early_error": "RPC generateblock failed: {\"result\":null,\"error\":{\"code\":-25,\"message\":\"TestBlockValidity failed: bad-txns-nonfinal, contains a non-BIP68-final transaction feb8760c8f9b07701563a17209a80a988439ae78eb82200b6290255708b85be9\"},\"id\":\"bx\"}\n",
+  "block": {
+   "hash": "06ee6ba6b004c1de019008e56e2b5dbbe77de81f70a3d3c9ff95290308cba140"
+  }
+ }
+}

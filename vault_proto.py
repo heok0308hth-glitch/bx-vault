@@ -200,6 +200,9 @@ NOTE_VALUE = 10_000_000  # sats, i.e. 0.1 BTC
 FLOAT_CAP_BPS = 100  # 1.00%
 
 
+DEPOSIT_ANCHOR_SAT = 240   # P2A dust threshold at the default 3 sat/vB dust relay feerate
+
+
 def build_deposit(note_value: int = NOTE_VALUE):
     """User funds -> one note plus several voucher outputs (the float).
         Invariant: float <= 1% of the note."""
@@ -209,7 +212,6 @@ def build_deposit(note_value: int = NOTE_VALUE):
     float_total = n_vouchers * voucher_each
     assert float_total <= cap, "float cap violated at build time"
 
-    fund = make_funding(note_value + float_total + 20_000, NOTE.spk)
     # In a real wallet the funding input is the user's own key-path P2TR
     # output. A separate key-path UTXO stands in for it here.
     user_out_key, _ = B.taproot_tweak(KEYS.pk(KEYS.user), None)
@@ -218,8 +220,14 @@ def build_deposit(note_value: int = NOTE_VALUE):
     outs = [B.TxOut(note_value, NOTE.spk)]
     for _ in range(n_vouchers):
         outs.append(B.TxOut(voucher_each, VOUCHER_SPK))
-    outs.append(B.TxOut(0, B.p2a_spk()))  # P2A anchor (BIP-433): the point
-    # where anyone, including a tower, can attach a fee-paying child
+    # P2A anchor (BIP-433): the point where anyone, including a tower, can
+    # attach a fee-paying child. fixed3: 240 sat, not 0. A 0-value output is
+    # only standard as ephemeral dust, i.e. in a transaction that pays no fee;
+    # the deposit pays its own fee, so with a 0-sat anchor Core's default
+    # policy (-acceptnonstdtxn=0 on every network) refuses it as dust. The
+    # regtest runs never sent the deposit through a mempool (the note was
+    # funded by mining to its address), so they could not catch it.
+    outs.append(B.TxOut(DEPOSIT_ANCHOR_SAT, B.p2a_spk()))
 
     dep = spend_one(fund, 0, outs, sequence=0xFFFFFFFF, version=3)  # v3 = TRUC
     prevs = [B.TxOut(fund.outputs[0].value, fund.outputs[0].script_pubkey)]
@@ -280,7 +288,6 @@ def build_cancel(dep, fee_sats: int = 500, tower_fee_inputs: list[tuple[B.TxOut,
             ti = B.TxIn(B.sha256(b"tower-fee" + tower_sk), 0, b"", 0xFFFFFFFF)
             cancel.inputs.append(ti)
         for j, (utxo, tower_sk) in enumerate(tower_fee_inputs, start=1):
-            tw_key, _ = B.taproot_tweak(KEYS.pk(tower_sk), None)
             tsig = sign_keypath(cancel, j, prevs, tower_sk, hash_type=B.SIGHASH_ALL)
             cancel.inputs[j].witness = [tsig]
     cancel._prevouts = prevs
@@ -490,9 +497,21 @@ class Mempool:
         return out
 
 
+# One price for every dollar figure in this file. It is an assumption, not a
+# measurement: update it and the date together, or quote sats only.
+BTC_USD = 43_899.0
+BTC_USD_DATE = "2026-12-16"
+
+
 def scenario_pinning():
     hr("S3. Pinning: what a third party pays to block the cancel with a child, before and after TRUC")
-    btc_price = 44_161
+    # NOTE (review 2026-12-16): this models a child attached to an unvault-style
+    # parent with the pre-cluster limits (25 ancestors/descendants, 101 kvB).
+    # Bitcoin Core 31+ uses cluster limits (64 tx / 101 kvB) and has no CPFP
+    # carve-out. And in BX-Vault the race is between two spends of the same
+    # note: the thief's v2 hot spend is not TRUC, so its descendants are not
+    # bounded by the TRUC rules.
+    btc_price = BTC_USD
     V = NOTE_VALUE  # the whole note
     CANCEL_FEERATE = 50.0
     cancel_fee = int(137 * CANCEL_FEERATE)
@@ -692,8 +711,10 @@ def scenario_full_chain():
     ok_v = B.verify_p2tr(vtx, 0, vprev)
     sizes.append({"tx": "voucher spend (hot, immediate)", "vsize": vtx.vsize(), "verified": ok_v})
 
-    # (e) preemptive sweep: the cold key moves the note to the next note
-    sweep = build_cancel(dep, fee_sats=300)  # same shape, destination replaced
+    # (e) preemptive sweep: the cold key moves the note to the next note.
+    # Note (review): every refresh needs a COLD signature, so a 12-hour
+    # refresh schedule means the cold key signs twice a day unless a chain of
+    # refreshes is pre-signed (see the review report, section on refresh).
     note_prev = [B.TxOut(dep["note_value"], NOTE.spk)]
     sweep = spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 300, NOTE.spk)], sequence=0xFFFFFFFF, version=3)
     s_sig = sign_tapscript_leaf(sweep, 0, note_prev, KEYS.cold, NOTE.leaves[1])
@@ -728,7 +749,7 @@ def scenario_full_chain():
 
 def scenario_refresh_cost():
     hr("S7. Refresh cost: annual on-chain cost per note, by mode")
-    btc = 43_899.0  # 2026-12-16 live(mempool.space)
+    btc = BTC_USD  # assumption, see BTC_USD_DATE
     sat_usd = btc / 1e8
     # One sweep is one note input plus one new note output: 137 vB, measured
     # in S5. Batching does not reduce it, because each note still needs its

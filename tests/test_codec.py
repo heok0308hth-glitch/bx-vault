@@ -76,6 +76,7 @@ def test_two_packers_agree():
     rng = random.Random(23)
     for _ in range(TRIALS):
         payload = {name: rng.randrange(1 << bits) for name, bits in C.FIELDS}
+        payload["version"] = C.BLOB_VERSION   # the version bits now pick the layout
         assert C.pack(payload) == C.pack_divmod(payload)
 
 
@@ -227,7 +228,7 @@ def test_duplicate_payment_is_detected_by_signature():
 
 def test_version_is_carried_and_checked():
     seckey, directory, _txid = build_directory()
-    payload = sample_payload(version=2)
+    payload = sample_payload(version=3)          # 1 and 2 are both defined now
     blob = C.sign(payload, directory, seckey)
     try:
         C.verify(blob, directory)
@@ -245,6 +246,112 @@ def test_amount_above_funding_output_is_refused():
         assert "exceeds" in str(exc), exc
     else:
         raise AssertionError("signed more than the funding output holds")
+
+
+def v2_payload(**over):
+    payload = C.make_payload(confirm_height=HEIGHT, pos_in_block=POS, vout=VOUT,
+                             recipient=9_001, amount_sat=50_000, fee_rate=10)
+    payload.update(over)
+    return payload
+
+
+def test_v1_refuses_to_burn_the_coin():
+    """Paying a small amount from a big coin in version 1 would burn the rest."""
+    seckey, directory, _txid = build_directory()
+    small = sample_payload(amount_sat=50_000)
+    try:
+        C.sign(small, directory, seckey)
+    except C.CodecError as exc:
+        assert "refusing to sign" in str(exc), exc
+    else:
+        raise AssertionError("signed a payment that burns 97.5% of the coin")
+    blob = C.sign(small, directory, seckey, max_feerate=0)     # forced
+    try:
+        C.verify(blob, directory)
+    except C.CodecError as exc:
+        assert "ceiling" in str(exc), exc
+    else:
+        raise AssertionError("relay accepted a 17,000 sat/vB blob")
+
+
+def test_v2_layout_and_fee_codes():
+    for layout in C.LAYOUTS.values():
+        assert sum(b for _, b in layout) == 128
+    rates = [C.fee_rate_for_code(c) for c in range(64)]
+    assert rates == sorted(rates) and rates[0] == 1 and rates[-1] == 993
+    for want in (1, 2, 5, 10, 50, 300, 993):
+        assert C.fee_rate_for_code(C.code_for_fee_rate(want)) >= want
+    rnd = random.Random(7)
+    for _ in range(2_000):
+        p = {name: rnd.randrange(1 << bits) for name, bits in C.FIELDS_V2}
+        p["version"] = 2
+        assert C.unpack(C.pack(p)) == p
+        assert C.pack(p) == C.pack_divmod(p)
+
+
+def test_v2_pays_change_back_and_verifies():
+    seckey, directory, _txid = build_directory()
+    payload = v2_payload()
+    blob = C.sign(payload, directory, seckey)
+    assert len(blob) == C.BLOB_BYTES
+    assert C.verify(blob, directory) == payload
+    tx = C.build_signed_tx(blob, directory)
+    assert B.verify_p2tr(tx, 0, tx._prevouts)
+    funding_spk = tx._prevouts[0].script_pubkey
+    assert [o.value for o in tx.outputs][0] == 50_000
+    assert tx.outputs[1].script_pubkey == funding_spk
+    fee = FUNDING_VALUE - sum(o.value for o in tx.outputs)
+    assert fee == C.fee_rate_for_code(payload["fee_code"]) * tx.vsize()
+    assert tx.vsize() == 154, tx.vsize()       # 1-in/2-out P2TR key path
+
+
+def test_v2_dust_change_goes_to_fee():
+    seckey, directory, _txid = build_directory()
+    rate = C.fee_rate_for_code(C.code_for_fee_rate(10))
+    amount = FUNDING_VALUE - rate * 154 - 100          # change would be 100 sat
+    payload = v2_payload(amount_sat=amount)
+    tx = C.build_signed_tx(C.sign(payload, directory, seckey), directory)
+    assert len(tx.outputs) == 1
+    assert FUNDING_VALUE - tx.outputs[0].value == rate * 154 + 100
+
+
+def test_v2_every_single_bit_flip_is_rejected():
+    seckey, directory, _txid = build_directory()
+    blob = C.sign(v2_payload(), directory, seckey)
+    rejected = 0
+    for byte in range(C.BLOB_BYTES):
+        for bit in range(8):
+            mutated = bytearray(blob)
+            mutated[byte] ^= 1 << bit
+            try:
+                C.verify(bytes(mutated), directory)
+            except C.CodecError:
+                rejected += 1
+    assert rejected == C.BLOB_BYTES * 8, rejected
+
+
+def test_dearmor_is_strict():
+    seckey, directory, _txid = build_directory()
+    text = C.armor(C.sign(sample_payload(), directory, seckey))
+    body = text[len(C.ARMOR_PREFIX):]
+    for bad in (text[:40] + "!" + text[40:], text[:-1] + ("A" if text[-1] != "A" else "B")):
+        try:
+            blob = C.dearmor(bad)
+        except C.CodecError:
+            continue
+        # the second case may still be canonical if it changed real bits
+        assert C.armor(blob) == bad, bad
+    alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    i = alpha.index(body[-1])
+    twins = [C.ARMOR_PREFIX + body[:-1] + alpha[(i & ~3) | k] for k in range(4)]
+    accepted = []
+    for tw in twins:
+        try:
+            C.dearmor(tw)
+            accepted.append(tw)
+        except C.CodecError:
+            pass
+    assert accepted == [text], accepted
 
 
 # --------------------------------------------------------------------------- #
@@ -265,6 +372,12 @@ CASES = [
     test_duplicate_payment_is_detected_by_signature,
     test_version_is_carried_and_checked,
     test_amount_above_funding_output_is_refused,
+    test_v1_refuses_to_burn_the_coin,
+    test_v2_layout_and_fee_codes,
+    test_v2_pays_change_back_and_verifies,
+    test_v2_dust_change_goes_to_fee,
+    test_v2_every_single_bit_flip_is_rejected,
+    test_dearmor_is_strict,
 ]
 
 

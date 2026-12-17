@@ -1,0 +1,270 @@
+{
+ "tier": [],
+ "checks": [
+  {
+   "tier": "offline",
+   "name": "the note address is bech32m v1 under hrp `tb` with a 32-byte program",
+   "ok": true,
+   "detail": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk (mainnet form bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je)"
+  },
+  {
+   "tier": "offline",
+   "name": "the P2A anchor script is BIP-433's OP_1 <0x4e73>, and a 0-value one is its own case",
+   "ok": true,
+   "detail": "51024e73 - 4 bytes, so it is not a witness program that anyone can spend"
+  },
+  {
+   "tier": "offline",
+   "name": "the deposit's txid is sha256d of its witness-free serialization",
+   "ok": true,
+   "detail": "txid 3e9f4ab3015fcb76392a548d441c0c88d962bfaa282425019e64dd75f7f5155d wtxid 0a8971d966199bb809fed05f14a5a613007e83738d4fcfe72cac5fcb7e12fccc vsize 254 weight 1013"
+  },
+  {
+   "tier": "offline",
+   "name": "the deposit is 254 vB for 1 in / 5 out, as the table says",
+   "ok": true,
+   "detail": "vsize=254 outputs=[100000, 500, 500, 240, 18260] version=3"
+  },
+  {
+   "tier": "offline",
+   "name": "the deposit's key-path signature verifies against a recomputed BIP-341 sighash",
+   "ok": true,
+   "detail": "SIGHASH_ALL over the whole transaction, key path, tweaked key, sig=1462e5ba2d374711..."
+  },
+  {
+   "tier": "offline",
+   "name": "one flipped bit in the deposit signature fails it",
+   "ok": true,
+   "detail": "the verifier rejects the tampered signature (BIP-340 challenge mismatch)"
+  },
+  {
+   "tier": "offline",
+   "name": "one satoshi moved between outputs fails the same signature",
+   "ok": true,
+   "detail": "SIGHASH_ALL commits to every output value, so the signature no longer verifies"
+  },
+  {
+   "tier": "offline",
+   "name": "the cancel is 137 vB and its tapscript signature covers ANYONECANPAY|ALL",
+   "ok": true,
+   "detail": "vsize=137 hash_type=0x81 leaf=cold (20da447b4ccafbc475790e12feff53d68a3005618b97082ddcab82873e97382afdac)"
+  },
+  {
+   "tier": "offline",
+   "name": "the same signature still covers the input after a tower input is attached",
+   "ok": true,
+   "detail": "195 vB with the tower input, signature byte-identical=True"
+  },
+  {
+   "tier": "offline",
+   "name": "R1 is 150 vB, v3, fee 0, note in and out unchanged, 0-sat P2A at vout 1",
+   "ok": true,
+   "detail": "vsize=150 note 100,000 sat -> same script 51203941d67f2e3a..."
+  },
+  {
+   "tier": "offline",
+   "name": "R1's cold signature verifies against a recomputed sighash and pins nSequence=72",
+   "ok": true,
+   "detail": "nSequence=72 (BIP-68 relative lock-time, consensus on the input, no OP_CSV in the script)"
+  },
+  {
+   "tier": "offline",
+   "name": "changing nSequence breaks R1's signature, so a stage's spacing cannot be edited",
+   "ok": true,
+   "detail": "the sequence is signed, which is why the spacing is a commitment and not a hint"
+  },
+  {
+   "tier": "offline",
+   "name": "the anchor child is 153 vB, v3, under the 1,000-vB TRUC limit, package 303 vB",
+   "ok": true,
+   "detail": "child=153 vB, package=303 vB, child fee=303 sat = 1.00 sat/vB, P2A input witness empty"
+  },
+  {
+   "tier": "offline",
+   "name": "the child's phone-key signature verifies against its own recomputed sighash",
+   "ok": true,
+   "detail": "key path on the deposit's change output, SIGHASH_ALL"
+  },
+  {
+   "tier": "offline",
+   "name": "the delayed-hot spend (138 vB) is signed correctly and is not final before 144",
+   "ok": true,
+   "detail": "vsize=138 nSequence=144: hc+1 refused, hc+144 final"
+  },
+  {
+   "tier": "offline",
+   "name": "the whole flow is deterministic: same funding, same five txids",
+   "ok": true,
+   "detail": "3e9f4ab3015f b419d1d68665 e08a84ab7657 ae461744087f 6e72c86a672a"
+  },
+  {
+   "tier": "node:signet",
+   "name": "S0 the node is in signet mode, and its relay floor is below the rate the kit pays",
+   "ok": true,
+   "detail": "/Satoshi:32.1.0/ chain=signet height=0 challenge=51 minrelay=0.1 sat/vB mempoolminfee=0.1 sat/vB"
+  },
+  {
+   "tier": "node:signet",
+   "name": "S1 a signet node accepts the tb1p address and refuses the bc1p of the same key",
+   "ok": true,
+   "detail": "tb1p valid=True spk matches=True; bc1p valid=False (Invalid or unsupported Segwit (Bech32) or Base58 enc)"
+  },
+  {
+   "tier": "node:signet",
+   "name": "V deposit: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "3e9f4ab3015fcb76... vsize=254 (ours 254) version=3 weight=1013"
+  },
+  {
+   "tier": "node:signet",
+   "name": "V cancel: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "b419d1d686654aef... vsize=137 (ours 137) version=3 weight=546"
+  },
+  {
+   "tier": "node:signet",
+   "name": "V R1: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "e08a84ab765739be... vsize=150 (ours 150) version=3 weight=598"
+  },
+  {
+   "tier": "node:signet",
+   "name": "V C1: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "ae461744087ff93c... vsize=137 (ours 137) version=3 weight=546"
+  },
+  {
+   "tier": "node:signet",
+   "name": "V anchor child: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "6e72c86a672ad9ca... vsize=153 (ours 153) version=3 weight=610"
+  },
+  {
+   "tier": "node:signet",
+   "name": "V delayed hot: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "7f6439126e39beec... vsize=138 (ours 138) version=2 weight=551"
+  },
+  {
+   "tier": "node:signet",
+   "name": "V the node calls the P2A output an anchor rather than a witness program",
+   "ok": true,
+   "detail": "vout 3 type=anchor value=2.4e-06 hex=51024e73"
+  },
+  {
+   "tier": "node:signet",
+   "name": "V the node reads R1's nSequence as the BIP-68 spacing and its 0-value output",
+   "ok": true,
+   "detail": "sequence=72 0-value vouts=[1] vsize=150"
+  },
+  {
+   "tier": "node:signet",
+   "name": "V the node reaches a per-transaction verdict on all four",
+   "ok": true,
+   "detail": "deposit: allowed=False missing-inputs; cancel: allowed=False missing-inputs; R1: allowed=False missing-inputs; anchor child: allowed=False missing-inputs | 'missing-inputs' is before policy: on a node without coins it says only that CheckTransaction passed"
+  },
+  {
+   "tier": "artifact",
+   "name": "docs/signet-results.json: the reported sizes equal the recomputed ones",
+   "ok": true,
+   "detail": "report={'deposit': 254, 'cancel': 137, 'cancel_with_tower_input': 195, 'refresh_r1': 150, 'anchor_child': 153, 'package': 303, 'stage_cancel': 137, 'delayed_hot': 138} recomputed={'deposit': 254, 'cancel': 137, 'refresh_r1': 150, 'anchor_child': 153, 'package': 303, 'stage_cancel': 137, 'delayed_hot': 138, 'cancel_with_tower_input': 195}"
+  }
+ ],
+ "sizes": {
+  "deposit": 254,
+  "cancel": 137,
+  "refresh_r1": 150,
+  "anchor_child": 153,
+  "package": 303,
+  "stage_cancel": 137,
+  "delayed_hot": 138,
+  "cancel_with_tower_input": 195
+ },
+ "artifacts": {},
+ "ids": {
+  "cold": "da447b4ccafbc475790e12feff53d68a3005618b97082ddcab82873e97382afd",
+  "hot": "9bb8dd1b08f57dcc095bdff00455cdb9203f8e3113159acafb36d9bd943e7f4b",
+  "phone": "85cb7fcf051e8ee29c2e59aa6ce163bf27f29064d0c1ccf6a87b60ce43f456d4",
+  "user": "0b984a1ff1b76b0c54499e87ebdaecb80669914276d96ac637046c10f6fe509a",
+  "internal_key": "50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0",
+  "note_address_tb": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk",
+  "note_address_bc": "bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je",
+  "note_address": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk",
+  "deposit_txid": "3e9f4ab3015fcb76392a548d441c0c88d962bfaa282425019e64dd75f7f5155d",
+  "cancel_txid": "b419d1d686654aef1fe6ae34c449c0a5bb9916bb0fef1a5fca59d21648a2434d",
+  "r1_txid": "e08a84ab765739bee7c669411eb355c5f599c435ed765bc67c14705939a61b8f",
+  "c1_txid": "ae461744087ff93c3542d0798e6e5e8cad45421c8947f36feddd2590cf9cffb3",
+  "child_txid": "6e72c86a672ad9cabf4192c9854099699bc69bbedb381856e09de1dab02adb6d"
+ },
+ "node": {
+  "url": "http://btc:btc@127.0.0.1:18556",
+  "chain": "signet",
+  "checks": [
+   {
+    "name": "S0 the node is in signet mode, and its relay floor is below the rate the kit pays",
+    "ok": true,
+    "detail": "/Satoshi:32.1.0/ chain=signet height=0 challenge=51 minrelay=0.1 sat/vB mempoolminfee=0.1 sat/vB"
+   },
+   {
+    "name": "S1 a signet node accepts the tb1p address and refuses the bc1p of the same key",
+    "ok": true,
+    "detail": "tb1p valid=True spk matches=True; bc1p valid=False (Invalid or unsupported Segwit (Bech32) or Base58 enc)"
+   },
+   {
+    "name": "V deposit: the node reads back our txid, vsize and version",
+    "ok": true,
+    "detail": "3e9f4ab3015fcb76... vsize=254 (ours 254) version=3 weight=1013"
+   },
+   {
+    "name": "V cancel: the node reads back our txid, vsize and version",
+    "ok": true,
+    "detail": "b419d1d686654aef... vsize=137 (ours 137) version=3 weight=546"
+   },
+   {
+    "name": "V R1: the node reads back our txid, vsize and version",
+    "ok": true,
+    "detail": "e08a84ab765739be... vsize=150 (ours 150) version=3 weight=598"
+   },
+   {
+    "name": "V C1: the node reads back our txid, vsize and version",
+    "ok": true,
+    "detail": "ae461744087ff93c... vsize=137 (ours 137) version=3 weight=546"
+   },
+   {
+    "name": "V anchor child: the node reads back our txid, vsize and version",
+    "ok": true,
+    "detail": "6e72c86a672ad9ca... vsize=153 (ours 153) version=3 weight=610"
+   },
+   {
+    "name": "V delayed hot: the node reads back our txid, vsize and version",
+    "ok": true,
+    "detail": "7f6439126e39beec... vsize=138 (ours 138) version=2 weight=551"
+   },
+   {
+    "name": "V the node calls the P2A output an anchor rather than a witness program",
+    "ok": true,
+    "detail": "vout 3 type=anchor value=2.4e-06 hex=51024e73"
+   },
+   {
+    "name": "V the node reads R1's nSequence as the BIP-68 spacing and its 0-value output",
+    "ok": true,
+    "detail": "sequence=72 0-value vouts=[1] vsize=150"
+   },
+   {
+    "name": "V the node reaches a per-transaction verdict on all four",
+    "ok": true,
+    "detail": "deposit: allowed=False missing-inputs; cancel: allowed=False missing-inputs; R1: allowed=False missing-inputs; anchor child: allowed=False missing-inputs | 'missing-inputs' is before policy: on a node without coins it says only that CheckTransaction passed"
+   }
+  ],
+  "network": {
+   "core": "/Satoshi:32.1.0/",
+   "chain": "signet",
+   "blocks": 0,
+   "signet_challenge": "51",
+   "minrelay_sat_vb": 0.1,
+   "mempoolminfee_sat_vb": 0.1
+  }
+ },
+ "passed": 28,
+ "total": 28
+}

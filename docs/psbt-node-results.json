@@ -1,0 +1,48 @@
+{
+ "tests": [
+  {
+   "name": "P1 decodepsbt: unsigned deposit",
+   "ok": true,
+   "detail": "txid 321da16076ef2aa0..., v3, 1 in / 4 out; witness_utxo 10120000 sat; taproot_internal_key 0b984a1ff1b76b0c..."
+  },
+  {
+   "name": "P2 decodepsbt: unsigned cancel (taproot script path)",
+   "ok": true,
+   "detail": "internal key NUMS=50929b74c1a0..., merkle root 6d2402a9a62d..., leaf scripts match the note (39 bytes hot / 34 bytes cold) at v192, sighash ALL|ANYONECANPAY"
+  },
+  {
+   "name": "P3 finalizepsbt: cancel signed outside Core",
+   "ok": true,
+   "detail": "complete=True, 264-byte transaction, Core's witness == ours, byte for byte"
+  },
+  {
+   "name": "P4 finalizepsbt: refresh stage R2 (SIGHASH_ALL)",
+   "ok": true,
+   "detail": "complete=True, 277-byte transaction, Core's witness == ours, byte for byte"
+  },
+  {
+   "name": "P5 finalizepsbt: deposit, key path (SIGHASH_DEFAULT)",
+   "ok": true,
+   "detail": "complete=True, Core's witness == ours, byte for byte"
+  },
+  {
+   "name": "P6 real note coinbase -> PSBT -> Core finalize -> mempool -> block",
+   "ok": true,
+   "detail": "note 48016c8a94532efa...:0 at height 1909 (1220703 sat); Core finalize complete=True; testmempoolaccept allowed=True; confirmed as 67b5ac53d80ea601"
+  }
+ ],
+ "observations": [
+  {
+   "name": "O1 walletprocesspsbt with a blank wallet",
+   "detail": "complete=False on the same file that finalizepsbt completed. The stateless finalizer is the operator that has to work for a signature that arrives from another signer; a wallet that holds the key takes its own signing path."
+  }
+ ],
+ "core_version": "/Satoshi:32.1.0/",
+ "psbt_sizes": {
+  "deposit_unsigned": 288,
+  "cancel_unsigned": 439,
+  "cancel_signed": 322,
+  "refresh_stage2_unsigned": 585,
+  "cancel_final_tx_bytes": 264
+ }
+}

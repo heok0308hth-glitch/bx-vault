@@ -25,14 +25,40 @@ and the 16-byte payload is exactly full:
     ----------------------
     total            128
 
-There is no fee field and no counter. The fee is whatever the funding output
-holds above amount_sat, so declaring it separately would only create a value
-that could disagree with the transaction. A feature phone also cannot be
-trusted to keep a monotonic counter, so a replay is detected by the signature
-itself: one signed payment, one broadcast.
+Version 1 has no fee field and no change output: the fee is whatever the
+funding output holds above amount_sat. That is only safe when the payment
+amount is the whole coin minus a sensible fee. Paying 50,000 sat from a
+2,000,000 sat coin would burn 1,950,000 sat to miners, and version 1 has no
+way to say otherwise. Version 2 (the default from this revision) therefore
+takes 6 bits from pos_in_block, which never needed 22 (a block holds at most
+about 16,700 transactions, so 16 bits is enough), and spends them on a fee
+rate code. The relay then adds a change output back to the funding script:
+
+    version 2 layout          bits
+    version                      2   = 2
+    height_delta                20
+    pos_in_block                16
+    fee_code                     6   fee rate = max(1, (code*code + 3) // 4) sat/vB
+    vout                        12
+    recipient                   32
+    amount_sat                  40   = 128
+
+The change goes back to the same scriptPubKey the coin came from. That reuses
+the address, which is a privacy cost, but a feature phone holding one key has
+no other script to send it to. If the change would be below the P2TR dust
+limit (330 sat), it is dropped and added to the fee, by rule, so the
+transaction is still fully determined by the payload.
+
+Both versions refuse a fee above max_feerate (1,000 sat/vB by default) on the
+relay side and on the signing side, so a mistyped amount cannot silently pay
+miners most of the coin.
+
+A replay needs no counter: once the coin is spent, the same blob describes a
+transaction that spends a spent output, and every node rejects it. The
+ReplayBook below only saves a relay the work of finding that out again.
 
 Everything in the payload is either covered by the signature (all of it except
-the version byte, which is checked) or rejected outright. That is the property
+the version bits, which are checked) or rejected outright. That is the property
 the tests pin down: every single-bit change to an 80-byte blob fails.
 
 The signature is the BIP-341 key-path sighash of the transaction the relay
@@ -54,6 +80,15 @@ Limits, stated plainly:
   * The signature covers the whole transaction, so a relay cannot shave the
     fee, change the destination or split the output. It can refuse to
     broadcast; that is censorship, not theft.
+  * That guarantee only holds if the PHONE built the sighash from a correct
+    view of its own coin and of the recipient's script. A phone with no data
+    connection has to learn both from somewhere. If it learns them from the
+    same directory the relay uses, that directory can make the phone sign a
+    payment to the wrong script. The recipient script and the coin list have
+    to reach the phone by a channel the directory does not control.
+  * SMS is not encrypted end to end. The carrier, and anyone who can read the
+    carrier's logs, sees the outpoint, the amount and the recipient id, tied
+    to the sender's phone number.
 
 Run `python3 smscodec.py` for a demo that signs a payment, prints the SMS
 text, expands the blob back into a transaction and verifies it.
@@ -69,7 +104,7 @@ import btclib_min as B
 # --------------------------------------------------------------------------- #
 # Layout
 # --------------------------------------------------------------------------- #
-FIELDS: list[tuple[str, int]] = [
+FIELDS_V1: list[tuple[str, int]] = [
     ("version", 2),
     ("height_delta", 20),
     ("pos_in_block", 22),
@@ -77,11 +112,26 @@ FIELDS: list[tuple[str, int]] = [
     ("recipient", 32),
     ("amount_sat", 40),
 ]
+FIELDS_V2: list[tuple[str, int]] = [
+    ("version", 2),
+    ("height_delta", 20),
+    ("pos_in_block", 16),
+    ("fee_code", 6),
+    ("vout", 12),
+    ("recipient", 32),
+    ("amount_sat", 40),
+]
+LAYOUTS = {1: FIELDS_V1, 2: FIELDS_V2}
+FIELDS = FIELDS_V1            # kept for callers that read the original layout
 PAYLOAD_BYTES = 16
 SIG_BYTES = 64
 BLOB_BYTES = PAYLOAD_BYTES + SIG_BYTES
 
-BLOB_VERSION = 1
+BLOB_VERSION = 1              # original layout, still accepted
+BLOB_VERSION_CHANGE = 2       # layout with a fee rate and a change output
+SUPPORTED_VERSIONS = (1, 2)
+P2TR_DUST_SAT = 330
+DEFAULT_MAX_FEERATE = 1_000.0  # sat/vB; above this the fee is almost surely a mistake
 EPOCH_BASE_HEIGHT = 900_000
 ARMOR_PREFIX = "bx1:"
 SMS_MAX_CHARS = 160            # GSM 03.38, one short message
@@ -89,7 +139,32 @@ MAX_POS_IN_BLOCK = (1 << 22) - 1
 MAX_VOUT = (1 << 12) - 1
 MAX_AMOUNT_SAT = (1 << 40) - 1
 
-assert sum(bits for _, bits in FIELDS) == PAYLOAD_BYTES * 8
+for _layout in LAYOUTS.values():
+    assert sum(bits for _, bits in _layout) == PAYLOAD_BYTES * 8
+    assert _layout[0] == ("version", 2)
+
+
+def fee_rate_for_code(code: int) -> int:
+    """sat/vB for a 6-bit fee code. Integer only, so every implementation agrees.
+    0..63 maps to 1, 1, 1, 3, 4, 7, 10, 13, 16, ... 900, 930, 961, 993."""
+    if not 0 <= code < 64:
+        raise CodecError("fee_code out of range: %d" % code)
+    return max(1, (code * code + 3) // 4)
+
+
+def code_for_fee_rate(rate: float) -> int:
+    """Smallest code whose rate is at least `rate` sat/vB."""
+    for code in range(64):
+        if fee_rate_for_code(code) >= rate:
+            return code
+    raise CodecError("fee rate %.1f sat/vB is above the largest code (993)" % rate)
+
+
+def _layout(version: int):
+    try:
+        return LAYOUTS[version]
+    except KeyError:
+        raise CodecError("unsupported blob version: %d" % version) from None
 
 
 class CodecError(ValueError):
@@ -100,9 +175,12 @@ class CodecError(ValueError):
 # Bit-exact payload
 # --------------------------------------------------------------------------- #
 def pack(payload: dict) -> bytes:
-    """Pack the payload fields into 16 bytes. Raises on any out-of-range value."""
+    """Pack the payload fields into 16 bytes. Raises on any out-of-range value.
+    The layout is chosen by payload["version"]; an unknown version is packed
+    with the version-1 layout so that tests can build such blobs."""
     acc = 0
-    for name, bits in FIELDS:
+    layout = LAYOUTS.get(int(payload.get("version", BLOB_VERSION)), FIELDS_V1)
+    for name, bits in layout:
         if name not in payload:
             raise CodecError("missing field: %s" % name)
         v = int(payload[name])
@@ -117,8 +195,9 @@ def unpack(raw: bytes) -> dict:
     if len(raw) != PAYLOAD_BYTES:
         raise CodecError("payload must be %d bytes, got %d" % (PAYLOAD_BYTES, len(raw)))
     acc = int.from_bytes(raw, "big")
+    version = acc >> (PAYLOAD_BYTES * 8 - 2)
     out = {}
-    for name, bits in reversed(FIELDS):
+    for name, bits in reversed(LAYOUTS.get(version, FIELDS_V1)):
         out[name] = acc & ((1 << bits) - 1)
         acc >>= bits
     return out
@@ -128,7 +207,8 @@ def pack_divmod(payload: dict) -> bytes:
     """A second, independently ordered packer, used only to prove bit-exactness."""
     acc = 0
     shift = 0
-    for name, bits in reversed(FIELDS):
+    layout = LAYOUTS.get(int(payload.get("version", BLOB_VERSION)), FIELDS_V1)
+    for name, bits in reversed(layout):
         v = int(payload[name])
         if v < 0 or v >= (1 << bits):
             raise CodecError("%s out of range" % name)
@@ -142,10 +222,26 @@ def absolute_height(payload: dict) -> int:
 
 
 def make_payload(confirm_height: int, pos_in_block: int, vout: int, recipient: int,
-                 amount_sat: int, version: int = BLOB_VERSION) -> dict:
-    """Build a payload dict from human-meaningful values."""
+                 amount_sat: int, version: int | None = None,
+                 fee_rate: float | None = None) -> dict:
+    """Build a payload dict from human-meaningful values.
+
+    Give `fee_rate` (sat/vB) to get a version-2 payload with a change output.
+    Without it the payload is version 1, as before."""
     if confirm_height < EPOCH_BASE_HEIGHT:
         raise CodecError("height below EPOCH_BASE_HEIGHT (%d)" % EPOCH_BASE_HEIGHT)
+    if version is None:
+        version = BLOB_VERSION_CHANGE if fee_rate is not None else BLOB_VERSION
+    if version == BLOB_VERSION_CHANGE:
+        return {
+            "version": version,
+            "height_delta": confirm_height - EPOCH_BASE_HEIGHT,
+            "pos_in_block": pos_in_block,
+            "fee_code": code_for_fee_rate(1.0 if fee_rate is None else fee_rate),
+            "vout": vout,
+            "recipient": recipient,
+            "amount_sat": amount_sat,
+        }
     return {
         "version": version,
         "height_delta": confirm_height - EPOCH_BASE_HEIGHT,
@@ -218,6 +314,20 @@ def expand_tx(payload: dict, directory: Directory) -> tuple[B.Tx, B.TxOut]:
     # transaction that will actually be broadcast.
     tx.inputs[0].witness = [bytes(SIG_BYTES)]
     tx._prevouts = [prevout]
+
+    if payload.get("version") == BLOB_VERSION_CHANGE:
+        # Version 2: change back to the funding script at the coded fee rate.
+        rate = fee_rate_for_code(payload["fee_code"])
+        tx.outputs.append(B.TxOut(0, prevout.script_pubkey))
+        fee = rate * tx.vsize()
+        change = prevout.value - amount - fee
+        if change >= P2TR_DUST_SAT:
+            tx.outputs[1].value = change
+        else:
+            tx.outputs.pop()                  # dust change goes to the fee, by rule
+            if prevout.value - amount < rate * tx.vsize():
+                raise CodecError("funding output %d sat cannot pay %d sat plus the fee "
+                                 "at %d sat/vB" % (prevout.value, amount, rate))
     return tx, prevout
 
 
@@ -228,13 +338,24 @@ def sighash_for(tx: B.Tx, prevout: B.TxOut) -> bytes:
 # --------------------------------------------------------------------------- #
 # Signing and verifying
 # --------------------------------------------------------------------------- #
-def sign(payload: dict, directory: Directory, seckey: bytes) -> bytes:
+def _fee_of(tx: B.Tx, prevout: B.TxOut) -> int:
+    return prevout.value - sum(o.value for o in tx.outputs)
+
+
+def sign(payload: dict, directory: Directory, seckey: bytes,
+         max_feerate: float = DEFAULT_MAX_FEERATE) -> bytes:
     """Return the 80-byte blob for this payload.
 
     The funding output must be a P2TR key-path output of `seckey`; the tweak is
-    applied here, exactly as a wallet would.
+    applied here, exactly as a wallet would. Refuses to sign a payment whose
+    fee rate is above `max_feerate`, the usual sign of a mistyped amount.
     """
     tx, prevout = expand_tx(payload, directory)
+    fee = _fee_of(tx, prevout)
+    if max_feerate and fee / tx.vsize() > max_feerate:
+        raise CodecError("refusing to sign: fee %d sat is %.0f sat/vB, above %.0f. "
+                         "Use a version-2 payload with a fee rate, or pay the whole coin"
+                         % (fee, fee / tx.vsize(), max_feerate))
     msg = sighash_for(tx, prevout)
     tweaked = B.taproot_tweak_seckey(seckey, None)
     sig = B.schnorr_sign(msg, tweaked)
@@ -247,19 +368,21 @@ def _output_key(script_pubkey: bytes) -> bytes:
     return script_pubkey[2:]
 
 
-def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0) -> dict:
+def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0,
+           max_feerate: float = DEFAULT_MAX_FEERATE) -> dict:
     """Verify a blob against the directory and return the decoded payload.
 
     Nothing outside the blob and the directory is needed: the public key that
     must have signed it is the one committed to by the funding output the blob
     names. `min_feerate` is the relay's own policy floor, applied to the fee
-    the blob implies.
+    the blob implies. `max_feerate` is a ceiling: a blob that would pay far
+    more than any block needs is refused instead of broadcast (0 disables it).
     """
     if len(blob) != BLOB_BYTES:
         raise CodecError("blob must be %d bytes, got %d" % (BLOB_BYTES, len(blob)))
     payload = unpack(blob[:PAYLOAD_BYTES])
     sig = blob[PAYLOAD_BYTES:]
-    if payload["version"] != BLOB_VERSION:
+    if payload["version"] not in SUPPORTED_VERSIONS:
         raise CodecError("unsupported blob version: %d" % payload["version"])
 
     tx, prevout = expand_tx(payload, directory)
@@ -267,17 +390,22 @@ def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0) -> dict:
     if not B.schnorr_verify(msg, _output_key(prevout.script_pubkey), sig):
         raise CodecError("signature does not cover this payment")
 
-    fee = prevout.value - payload["amount_sat"]
+    fee = _fee_of(tx, prevout)
     effective = fee / tx.vsize()
     if effective < min_feerate:
         raise CodecError("fee %d sat gives %.2f sat/vB, below the relay floor of %.2f"
                          % (fee, effective, min_feerate))
+    if max_feerate and effective > max_feerate:
+        raise CodecError("fee %d sat gives %.0f sat/vB, above the relay ceiling of %.0f"
+                         % (fee, effective, max_feerate))
     return payload
 
 
 def build_signed_tx(blob: bytes, directory: Directory) -> B.Tx:
     """The transaction a relay would broadcast for this blob, witness included."""
     payload = unpack(blob[:PAYLOAD_BYTES])
+    if payload["version"] not in SUPPORTED_VERSIONS:
+        raise CodecError("unsupported blob version: %d" % payload["version"])
     tx, _ = expand_tx(payload, directory)
     tx.inputs[0].witness = [blob[PAYLOAD_BYTES:]]
     return tx
@@ -296,10 +424,19 @@ def armor(blob: bytes) -> str:
     return text
 
 
+_B64URL = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+
 def dearmor(text: str) -> bytes:
-    t = text.strip().replace(" ", "").replace("\n", "")
+    """Strict decoding: whitespace from message wrapping is removed, anything
+    else outside the base64url alphabet is refused, and the text must be the
+    one canonical encoding of the blob (no stray trailing bits)."""
+    t = "".join(text.split())
     if t.lower().startswith(ARMOR_PREFIX):
         t = t[len(ARMOR_PREFIX):]
+    bad = set(t) - _B64URL
+    if bad:
+        raise CodecError("not a valid bx1 blob: unexpected characters %r" % "".join(sorted(bad)))
     padding = "=" * (-len(t) % 4)
     try:
         blob = base64.urlsafe_b64decode(t + padding)
@@ -307,6 +444,8 @@ def dearmor(text: str) -> bytes:
         raise CodecError("not a valid bx1 blob: %s" % exc) from None
     if len(blob) != BLOB_BYTES:
         raise CodecError("decoded %d bytes, expected %d" % (len(blob), BLOB_BYTES))
+    if base64.urlsafe_b64encode(blob).decode().rstrip("=") != t:
+        raise CodecError("not a valid bx1 blob: non-canonical encoding")
     return blob
 
 
@@ -321,9 +460,10 @@ def decode_text(text: str, directory: Directory, min_feerate: float = 1.0) -> di
 class ReplayBook:
     """Remembers signatures a relay has already seen.
 
-    One signed payment is one broadcast, so the signature is the natural key.
-    The book saves a relay the cost of re-expanding and re-checking a captured
-    SMS; the transaction would be rejected as a double spend anyway.
+    This is a cache, not a defence: what stops a replay is that the coin is
+    already spent, so nodes reject the same transaction a second time. The
+    book only saves a relay the cost of re-expanding and re-checking a
+    captured SMS.
     """
 
     def __init__(self):
@@ -409,6 +549,22 @@ def _demo() -> int:
     book = ReplayBook()
     print("\nreplay     : first %s, second %s"
           % (book.accept(blob), book.accept(blob)))
+
+    # Version 2: a small payment from the same coin, with change.
+    small = make_payload(confirm_height=height, pos_in_block=pos, vout=vout,
+                         recipient=9_001, amount_sat=50_000, fee_rate=10)
+    blob2 = sign(small, directory, seckey)
+    tx2 = build_signed_tx(blob2, directory)
+    fee2 = funding_value - sum(o.value for o in tx2.outputs)
+    print("\nversion 2  : pay 50,000 sat from the 2,000,000 sat coin at %d sat/vB"
+          % fee_rate_for_code(small["fee_code"]))
+    print("  SMS text : %s (%d characters)" % (armor(blob2), len(armor(blob2))))
+    print("  outputs  : %s" % ", ".join("%d sat" % o.value for o in tx2.outputs))
+    print("  fee      : %d sat for %d vB, verifies: %s"
+          % (fee2, tx2.vsize(), B.verify_p2tr(tx2, 0, tx2._prevouts)))
+    v1_small = make_payload(confirm_height=height, pos_in_block=pos, vout=vout,
+                            recipient=9_001, amount_sat=50_000)
+    print("  the same payment as version 1 ->", _try(sign, v1_small, directory, seckey))
     print(sep)
     return 0 if ok else 1
 

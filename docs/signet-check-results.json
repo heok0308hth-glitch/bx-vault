@@ -1,0 +1,71 @@
+{
+ "generated_at": "2026-12-17 21:11:56",
+ "kit": "signet_e2e.py + test_signet_dryrun.py, run by run_signet.sh",
+ "flow": {
+  "deposit_anchor_sat": 240,
+  "refresh_anchor_sat": 0,
+  "spacing_blocks": 72,
+  "note_value_sat": 100000
+ },
+ "tiers": {
+  "offline_and_public": {
+   "passed": 14,
+   "total": 14,
+   "file": "docs/signet-results.json"
+  },
+  "node_signet_mode": {
+   "passed": 25,
+   "total": 25,
+   "file": "docs/signet-results-node.json"
+  },
+  "node_strict_policy": {
+   "passed": 36,
+   "total": 36,
+   "file": "docs/signet-results-strict.json"
+  },
+  "dryrun_offline": {
+   "passed": 28,
+   "total": 28,
+   "file": "docs/signet-dryrun-results.json"
+  },
+  "dryrun_strict_policy": {
+   "passed": 39,
+   "total": 39,
+   "file": "docs/signet-dryrun-strict-results.json"
+  }
+ },
+ "strict_policy_evidence": {
+  "zero_sat_deposit_anchor_refused": {
+   "test": "K0b a 0-sat P2A anchor in the deposit is refused as dust, so the deposit carries 240",
+   "ok": true,
+   "detail": "0-sat anchor variant: allowed=False reason=dust; 240-sat variant: (True, '')"
+  },
+  "deposit_standard": {
+   "test": "K1 the deposit is standard under signet's policy (240-sat P2A anchor)",
+   "ok": true,
+   "detail": "allowed=True reason=- vsize=254"
+  },
+  "package_accepted": {
+   "test": "K5 [R1, child] is accepted as a 1P1C package under signet's policy",
+   "ok": true,
+   "detail": "package_msg=success err=None per-tx errors=[] package=303 vB, child pays 303 sat"
+  },
+  "package_mined": {
+   "test": "K6 the package mines: the note keeps its amount and the anchor child confirms",
+   "ok": true,
+   "detail": "R1 830f7aa021b46078... conf=1 note=100,000 sat, child conf=1, 0-sat outputs on chain=[1]"
+  }
+ },
+ "public_network": {
+  "public_tip": 335583,
+  "public_min_fee_sat_vb": 1,
+  "faucet_pages": {
+   "https://mempool.space/signet/faucet": [],
+   "https://signetfaucet.com/": [],
+   "https://alt.signetfaucet.com/": [
+    "address"
+   ]
+  }
+ },
+ "what_is_not_shown": "No transaction was broadcast on public Signet. That needs coins from a faucet, which is a person filling in a form, so no faucet was used and the public chain only answered reads (tip, fee floor, address lookup). The evidence that the same transactions pass signet's standard policy comes from a node started with -acceptnonstdtxn=0, which is the policy signet runs, and from a node in -signet mode that parses and judges them; both are in the strict and signet-mode tiers above."
+}

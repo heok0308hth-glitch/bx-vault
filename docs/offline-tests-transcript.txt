@@ -1,0 +1,130 @@
+==============================================================================
+tests/test_codec.py
+==============================================================================
+  ok    test_layout_is_exactly_full
+  ok    test_roundtrip_random
+  ok    test_two_packers_agree
+  ok    test_boundaries
+  ok    test_overflow_rejected_for_every_field
+  ok    test_neighbouring_outputs_do_not_collide
+  ok    test_armor_fits_one_sms
+  ok    test_dearmor_tolerates_message_wrapping
+  ok    test_signed_blob_verifies_and_expands
+  ok    test_every_single_bit_flip_is_rejected
+  ok    test_relay_cannot_redirect_the_payment
+  ok    test_relay_fee_floor_is_applied
+  ok    test_unknown_outpoint_and_recipient
+  ok    test_duplicate_payment_is_detected_by_signature
+  ok    test_version_is_carried_and_checked
+  ok    test_amount_above_funding_output_is_refused
+  ok    test_v1_refuses_to_burn_the_coin
+  ok    test_v2_layout_and_fee_codes
+  ok    test_v2_pays_change_back_and_verifies
+  ok    test_v2_dust_change_goes_to_fee
+  ok    test_v2_every_single_bit_flip_is_rejected
+  ok    test_dearmor_is_strict
+22 passed, 0 failed
+
+==============================================================================
+tests/test_vault.py
+==============================================================================
+  ok    test_deposit_never_issues_more_than_the_cap
+  ok    test_float_policy_blocks_above_the_cap
+  ok    test_csv_boundary_is_exact
+  ok    test_cold_path_is_immediate_and_verifies
+  ok    test_cold_signature_survives_an_added_fee_input
+  ok    test_voucher_spend_has_no_delay
+  ok    test_sweep_moves_the_note_to_a_new_note
+  ok    test_delayed_path_cannot_win_a_fee_race
+  ok    test_the_thief_chooses_his_own_shape
+  ok    test_sighash_modes_differ
+  ok    test_pinning_before_truc_is_cheap_and_decisive
+  ok    test_truc_turns_pinning_into_a_fee_auction
+  ok    test_v3_child_requires_a_v3_parent
+  ok    test_full_chain_reports_six_verified_transactions
+14 passed, 0 failed
+
+==============================================================================
+tests/test_refresh.py
+==============================================================================
+  ok    test_chain_length_and_value_series
+  ok    test_zero_anchor_keeps_the_note_value
+  ok    test_legacy_240_anchor_leak_is_reproduced
+  ok    test_zero_anchor_output_is_a_zero_value_p2a
+  ok    test_each_stage_spends_the_previous_one
+  ok    test_chain_is_deterministic_from_the_deposit_txid_alone
+  ok    test_every_refresh_signature_verifies
+  ok    test_every_cancel_signs_and_verifies
+  ok    test_cancel_is_anyonecanpay_so_a_tower_can_add_a_fee_input
+  ok    test_note_script_mismatch_is_refused
+  ok    test_chain_that_falls_below_dust_is_refused
+  ok    test_min_spacing_lands_in_every_refresh_input
+  ok    test_min_spacing_still_signs_and_verifies
+  ok    test_min_spacing_rejects_out_of_range_values
+  ok    test_the_tower_cancel_spends_the_stage_it_saw_not_the_one_before
+  ok    test_default_chain_carries_the_documented_spacing
+  ok    test_a_spacing_that_reaches_the_delay_is_refused
+  ok    test_refresh_deadline_leaves_the_asked_for_margin
+  ok    test_refresh_deadline_accounts_for_the_minimum_spacing
+  ok    test_refresh_deadline_never_asks_to_push_before_the_spacing_allows
+  ok    test_chain_horizon_and_the_hot_leaf_reopen
+  ok    test_burn_without_spacing_and_with_spacing
+  ok    test_tower_alarm_fires_on_a_fast_refresh_only
+  ok    test_package_fee_and_child_limits
+  ok    test_child_spend_of_a_zero_value_anchor_has_an_empty_witness
+25 passed, 0 failed
+
+==============================================================================
+tests/test_psbt.py
+==============================================================================
+  ok    test_vector_files_are_present_and_populated
+  ok    test_every_invalid_official_vector_is_refused
+  ok    test_every_valid_official_vector_round_trips_byte_for_byte
+  ok    test_a_valid_taproot_script_path_vector_reads_its_fields
+  ok    test_deposit_psbt_is_stable_and_parses_back
+  ok    test_signing_the_deposit_from_the_file_reproduces_the_direct_transaction
+  ok    test_cancel_psbt_declares_anyonecanpay_before_it_is_signed
+  ok    test_signing_the_cancel_from_the_file_reproduces_the_direct_transaction
+  ok    test_the_tower_fee_bump_still_works_on_a_signature_taken_from_the_psbt
+  ok    test_refresh_chain_psbts_name_txids_that_do_not_exist_yet
+  ok    test_every_refresh_stage_signed_from_its_file_matches_the_direct_signature
+  ok    test_the_exported_refresh_psbts_carry_the_documented_spacing
+  ok    test_voucher_spend_psbt_signs_with_the_hot_key_and_no_delay
+  ok    test_a_finalized_psbt_keeps_only_the_utxos
+  ok    test_unknown_fields_survive_a_round_trip
+  ok    test_bad_magic_is_refused
+  ok    test_trailing_bytes_are_refused
+  ok    test_duplicate_keys_are_refused
+  ok    test_an_unsigned_transaction_with_a_scriptsig_is_refused
+  ok    test_an_unsigned_transaction_with_a_witness_is_refused
+  ok    test_a_missing_unsigned_transaction_is_refused
+  ok    test_psbt_version_2_is_refused_with_a_reason
+  ok    test_wrong_number_of_input_maps_is_refused
+  ok    test_a_field_that_takes_no_key_data_must_not_have_any
+  ok    test_a_signature_of_the_wrong_length_is_refused
+  ok    test_a_control_block_of_the_wrong_length_is_refused
+  ok    test_finalize_refuses_a_signature_whose_sighash_contradicts_the_file
+  ok    test_extract_refuses_an_unfinished_psbt
+  ok    test_a_signed_psbt_alone_verifies_every_input
+  ok    test_psbt_is_smaller_than_the_transaction_it_describes
+30 passed, 0 failed
+
+==============================================================================
+official BIP vectors
+==============================================================================
+  === TOTAL 66/66 checks passed ===
+==============================================================================
+consensus edge cases (verifier vs BIP-341/342)
+==============================================================================
+  7 passed, 0 failed
+
+==============================================================================
+scenario runners
+==============================================================================
+  vault_proto.py   ok  written: vault_proto_results.json
+  psbt_export.py   ok  written: psbt_results.json
+  smscodec.py      ok  ============================================================
+
+==============================================================================
+91 checks passed, 0 failed
+==============================================================================

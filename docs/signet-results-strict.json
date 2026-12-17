@@ -1,0 +1,282 @@
+{
+ "chain": "signet",
+ "hrp": "tb",
+ "tests": [
+  {
+   "name": "S1 the note address is Signet `tb1p`, and its script is the note script",
+   "ok": true,
+   "detail": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk -> hrp=tb witver=1 program=3941d67f2e3a5516... spk=51203941d67f2e3a... (mainnet string would be bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je)"
+  },
+  {
+   "name": "S3 the deposit signature verifies (user key path, SIGHASH_ALL)",
+   "ok": true,
+   "detail": "254 vB, fee 500 sat (1.97 sat/vB), note vout 0 = 100,000 sat, float 500 x2 = 1000 sat (1.00% of the note), P2A vout 3 = 240 sat, phone change vout 4 = 4999898260 sat"
+  },
+  {
+   "name": "S3b the deposit is v3 (TRUC) with exactly one P2A anchor and no other dust",
+   "ok": true,
+   "detail": "version=3 outputs=5 values=[100000, 500, 500, 240, 4999898260]"
+  },
+  {
+   "name": "S5 the cancel verifies on the cold leaf with ANYONECANPAY|ALL (0x81)",
+   "ok": true,
+   "detail": "137 vB, hash_type=0x81, 1 input / 1 output, pays 99,500 sat to tb1p5eyecmu3t604u22lveradx72pkl7n3sv0taza3zne5nv32448cqstfe7l7"
+  },
+  {
+   "name": "S5b a tower can attach its own fee input and the cold signature still verifies",
+   "ok": true,
+   "detail": "195 vB with the tower input vs 137 vB without, signature bytes identical=True"
+  },
+  {
+   "name": "S5c the same cancel signed SIGHASH_ALL stops verifying when the tower adds an input",
+   "ok": true,
+   "detail": "both signatures are valid Schnorr signatures; the sighash flag decides whether the tower's fee input invalidates them: ALL -> the script fails (NULLFAIL), ANYONECANPAY|ALL -> still valid"
+  },
+  {
+   "name": "S6 R1 verifies on the cold leaf: v3, fee 0, 0-sat P2A, nSequence = spacing",
+   "ok": true,
+   "detail": "150 vB, fee 0, note 100,000 sat in and out, P2A 0 sat, nSequence=72 (BIP-68; no OP_CSV in the note script)"
+  },
+  {
+   "name": "S6b R1's txid is fixed before the deposit it spends reaches any mempool",
+   "ok": true,
+   "detail": "R1 830f7aa021b46078c8f518312819c5b7504876c1f6b11e159cf935670fedf964 spends 17d2c71cf15a6a887063727bac62eefb8623f5f63a3274e629c11b7e252b881c:0, so the cold key can sign the whole chain at deposit time and go offline"
+  },
+  {
+   "name": "S6c the anchor child is v3, under the 1,000-vB TRUC child limit, and signs its own input",
+   "ok": true,
+   "detail": "153 vB, package 303 vB at 1.00 sat/vB (child pays 303 sat), P2A input witness is empty on purpose"
+  },
+  {
+   "name": "S7 C1 cancels stage 1's note output and verifies, ANYONECANPAY|ALL",
+   "ok": true,
+   "detail": "137 vB, spends R1 830f7aa021b46078c8f518312819c5b7504876c1f6b11e159cf935670fedf964:0, pays 99,500 sat - a cancel per stage, because each stage is a new outpoint"
+  },
+  {
+   "name": "S8 the delayed-hot spend carries a valid signature and is still not final",
+   "ok": true,
+   "detail": "138 vB, signature verifies=True, at hc+1 elapsed 1 vs required 144 -> refused, at hc+144 elapsed 144 vs required 144 -> final"
+  },
+  {
+   "name": "P1 the public signet index answers with a chain height and feerates",
+   "ok": true,
+   "detail": "tip=335583 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}"
+  },
+  {
+   "name": "P2 the public index resolves the deposit address",
+   "ok": true,
+   "detail": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk: funded 0 sat over 0 tx, unspent 0 sat"
+  },
+  {
+   "name": "P3 the public faucet pages answer (read only - no form is touched)",
+   "ok": true,
+   "detail": "mempool.space/signet/faucet: http 200 asks=-; signetfaucet.com: http 0 asks=-; alt.signetfaucet.com: http 200 asks=address"
+  },
+  {
+   "name": "V deposit: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "17d2c71cf15a6a88... vsize=254 (ours 254) version=3 weight=1013"
+  },
+  {
+   "name": "V cancel: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "4725337293c3d6d0... vsize=137 (ours 137) version=3 weight=546"
+  },
+  {
+   "name": "V R1: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "830f7aa021b46078... vsize=150 (ours 150) version=3 weight=598"
+  },
+  {
+   "name": "V C1: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "515c4634155e2ae0... vsize=137 (ours 137) version=3 weight=546"
+  },
+  {
+   "name": "V anchor child: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "b81abbf2e5743970... vsize=153 (ours 153) version=3 weight=610"
+  },
+  {
+   "name": "V delayed hot: the node reads back our txid, vsize and version",
+   "ok": true,
+   "detail": "600adbce756b6561... vsize=138 (ours 138) version=2 weight=551"
+  },
+  {
+   "name": "V the node calls the P2A output an anchor rather than a witness program",
+   "ok": true,
+   "detail": "vout 3 type=anchor value=2.4e-06 hex=51024e73"
+  },
+  {
+   "name": "V the node reads R1's nSequence as the BIP-68 spacing and its 0-value output",
+   "ok": true,
+   "detail": "sequence=72 0-value vouts=[1] vsize=150"
+  },
+  {
+   "name": "V the node reaches a per-transaction verdict on all four",
+   "ok": true,
+   "detail": "deposit: allowed=True ; cancel: allowed=False missing-inputs; R1: allowed=False missing-inputs; anchor child: allowed=False missing-inputs | 'missing-inputs' is before policy: on a node without coins it says only that CheckTransaction passed"
+  },
+  {
+   "name": "K0 the oracle is strict: a 100-sat P2TR output is refused as dust",
+   "ok": true,
+   "detail": "allowed=False reason=dust (a node with -acceptnonstdtxn=1 would relay it, so this run really is signet's policy)"
+  },
+  {
+   "name": "K0b a 0-sat P2A anchor in the deposit is refused as dust, so the deposit carries 240",
+   "ok": true,
+   "detail": "0-sat anchor variant: allowed=False reason=dust; 240-sat variant: (True, '')"
+  },
+  {
+   "name": "K1 the deposit is standard under signet's policy (240-sat P2A anchor)",
+   "ok": true,
+   "detail": "allowed=True reason=- vsize=254"
+  },
+  {
+   "name": "K2 the deposit confirms and the note on chain is the note we built",
+   "ok": true,
+   "detail": "17d2c71cf15a6a88... at height 103, note 100,000 sat, spk matches=True"
+  },
+  {
+   "name": "K3 the pre-signed cancel is standard and accepted while the note is unspent",
+   "ok": true,
+   "detail": "allowed=True reason=- vsize=137 fee=500 sat"
+  },
+  {
+   "name": "K4 R1 on its own is not relayable: it is a package member, not a transaction",
+   "ok": true,
+   "detail": "at hc+0 testmempoolaccept says non-BIP68-final (fee 0, and the 0-sat P2A output is only dust-exempt inside its package)"
+  },
+  {
+   "name": "K4b the package two blocks early is refused as non-BIP68-final",
+   "ok": true,
+   "detail": "at hc+70: package_msg=transaction failed errors=['non-BIP68-final', 'bad-txns-inputs-missingorspent'] - the mempool judges BIP-68 against tip+1, so the last refusing tip is hc+70 and the first accepting tip is hc+71"
+  },
+  {
+   "name": "K5 [R1, child] is accepted as a 1P1C package under signet's policy",
+   "ok": true,
+   "detail": "package_msg=success err=None per-tx errors=[] package=303 vB, child pays 303 sat"
+  },
+  {
+   "name": "K6 the package mines: the note keeps its amount and the anchor child confirms",
+   "ok": true,
+   "detail": "R1 830f7aa021b46078... conf=1 note=100,000 sat, child conf=1, 0-sat outputs on chain=[1]"
+  },
+  {
+   "name": "K7 the delayed-hot spend of the live note is refused before maturity",
+   "ok": true,
+   "detail": "allowed=False reason=non-BIP68-final nSequence=144, signature verifies locally=True, tip=175 (stage 1 confirmed at hc+72, 144 is the delay)"
+  },
+  {
+   "name": "K8 the deposit-level cancel is now inert (its outpoint is spent) - one cancel per stage",
+   "ok": true,
+   "detail": "allowed=False reason=missing-inputs"
+  },
+  {
+   "name": "K9 stage 1's cancel is accepted at the new outpoint",
+   "ok": true,
+   "detail": "allowed=True reason=- vsize=137"
+  },
+  {
+   "name": "K10 stage 1's cancel confirms and takes the note",
+   "ok": true,
+   "detail": "515c4634155e2ae0... conf=1 vsize=137 height=176"
+  }
+ ],
+ "sizes": {
+  "deposit": 254,
+  "cancel": 137,
+  "cancel_with_tower_input": 195,
+  "refresh_r1": 150,
+  "anchor_child": 153,
+  "package": 303,
+  "stage_cancel": 137,
+  "delayed_hot": 138
+ },
+ "network": {
+  "public_tip": 335583,
+  "public_fees": {
+   "fastestFee": 1,
+   "halfHourFee": 1,
+   "hourFee": 1,
+   "economyFee": 1,
+   "minimumFee": 1
+  },
+  "faucets": {
+   "https://mempool.space/signet/faucet": {
+    "http": 200,
+    "bytes": 3115,
+    "asks": []
+   },
+   "https://signetfaucet.com/": {
+    "http": 0,
+    "bytes": 28,
+    "asks": []
+   },
+   "https://alt.signetfaucet.com/": {
+    "http": 200,
+    "bytes": 9976,
+    "asks": [
+     "address"
+    ]
+   }
+  },
+  "policy_node_chain": "regtest",
+  "policy_node_blocks": 102
+ },
+ "flow": {
+  "note_value": 100000,
+  "funding": {
+   "txid": "dc3a2a2e85dabf5fda941da4f4b612c1b81cddc8937f8387c573f46dd80f3dbd",
+   "vout": 0,
+   "value": 5000000000,
+   "spk": "5120b04b2065d81674bf3e351966c108a3524864a67736890e4a5c9f2a8fd0e7dbbb",
+   "height": 1
+  },
+  "funding_source": "coinbase",
+  "float_sat": 1000,
+  "deposit_anchor_sat": 240,
+  "refresh_anchor_sat": 0,
+  "spacing": 72,
+  "fee_sat": 500,
+  "package_fee_sat": 303
+ },
+ "ids": {
+  "note_address": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk",
+  "note_scriptpubkey": "51203941d67f2e3a5516e9712aada0a0da971601ae0cab24a7ea449fe4f3b38f2f30",
+  "deposit_txid": "17d2c71cf15a6a887063727bac62eefb8623f5f63a3274e629c11b7e252b881c",
+  "cancel_txid": "4725337293c3d6d0698dd6d799a90c3d77d77119160c798a1615a270fcd66a01",
+  "r1_txid": "830f7aa021b46078c8f518312819c5b7504876c1f6b11e159cf935670fedf964",
+  "c1_txid": "515c4634155e2ae034d354370e31b44ec32508b0ee51f07c6dc7ac113d859d06",
+  "child_txid": "b81abbf2e5743970520fe77cc3d3bbb230a4a5673d5cf0abaecfb1a14f69ddd6",
+  "keys": {
+   "cold": "da447b4ccafbc475790e12feff53d68a3005618b97082ddcab82873e97382afd",
+   "hot": "9bb8dd1b08f57dcc095bdff00455cdb9203f8e3113159acafb36d9bd943e7f4b",
+   "phone": "85cb7fcf051e8ee29c2e59aa6ce163bf27f29064d0c1ccf6a87b60ce43f456d4",
+   "user": "0b984a1ff1b76b0c54499e87ebdaecb80669914276d96ac637046c10f6fe509a",
+   "internal_key": "50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0",
+   "note_address_tb": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk",
+   "note_address_bc": "bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je"
+  }
+ },
+ "testmempoolaccept": {
+  "deposit": {
+   "allowed": true,
+   "reason": ""
+  },
+  "cancel": {
+   "allowed": false,
+   "reason": "missing-inputs"
+  },
+  "R1": {
+   "allowed": false,
+   "reason": "missing-inputs"
+  },
+  "anchor child": {
+   "allowed": false,
+   "reason": "missing-inputs"
+  }
+ },
+ "passed": 36,
+ "total": 36
+}

@@ -1,0 +1,1538 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BX-Vault — 작동하는 데모</title>
+<style>
+  :root {
+    --bg: #0d1015; --panel: #151a21; --panel2: #1b222b; --line: #263140;
+    --text: #dde5ee; --dim: #8a97a8; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    --orange: #f7931a; --ok: #46d597; --warn: #e8b44a; --bad: #e2574c;
+    --c0: #3b6ea5; --c1: #2f8f6b; --c2: #a3712f; --c3: #7a5aa8; --c4: #b04a55; --c5: #3f8f9e; --c6: #6b7280;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    padding: 28px 18px 80px;
+  }
+  main { max-width: 1000px; margin: 0 auto; }
+  header h1 { font-size: 21px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  header h1 span { color: var(--orange); }
+  .sub { color: var(--dim); font-size: 13px; margin: 0 0 6px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono);
+           border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; color: var(--dim); }
+  .badge.ok { color: var(--ok); border-color: #1d4a38; background: #10221b; }
+  .badge.bad { color: var(--bad); border-color: #4a2320; background: #221514; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 18px 20px; margin: 18px 0; }
+  section > h2 { font-size: 15px; margin: 0 0 4px; }
+  section > h2 em { font-style: normal; color: var(--dim); font-weight: 400; font-size: 12px; margin-left: 8px; }
+  .lead { color: var(--dim); font-size: 12.5px; margin: 0 0 14px; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0 0 14px; }
+  .field { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
+  .field label { display: block; font-size: 11.5px; color: var(--dim); margin-bottom: 4px; }
+  .field input[type=number] {
+    width: 100%; background: #0f141a; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 7px; font: 13px var(--mono);
+  }
+  .field input[type=range] { width: 100%; accent-color: var(--orange); }
+  .field .hint { font-size: 11px; color: var(--dim); margin-top: 3px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; font-size: 11.5px; }
+  td.num, th.num { text-align: right; font-family: var(--mono); }
+  .mono { font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+  .hexbox { background: #0f141a; border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px;
+            font: 11.5px/1.65 var(--mono); word-break: break-all; color: #a9bdd2; }
+  .kv { display: grid; grid-template-columns: 150px 1fr; gap: 2px 10px; font-size: 12.5px; }
+  .kv dt { color: var(--dim); }
+  .kv dd { margin: 0; font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); } .dim { color: var(--dim); }
+  button {
+    background: #222c37; color: var(--text); border: 1px solid #33404f; border-radius: 7px;
+    padding: 6px 12px; font-size: 12.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--orange); color: #fff; }
+  button.primary { background: #2a2013; border-color: #6b4a1c; color: #f6b455; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+  .timeline { margin: 6px 0 12px; }
+  .tl-row { display: flex; height: 30px; border-bottom: 1px dashed #202833; }
+  .tl-row:last-child { border-bottom: none; }
+  .tl-head { flex: 0 0 84px; font-size: 11.5px; color: var(--dim); padding-top: 6px; }
+  .tl-plot { position: relative; flex: 1; }
+  .mark { position: absolute; top: 4px; width: 2px; height: 22px; background: var(--orange); }
+  .mark i { position: absolute; left: 4px; top: -1px; font: 10px var(--mono); font-style: normal; color: var(--dim); white-space: nowrap; }
+  .mark.hot { background: var(--bad); }
+  .mark.ok { background: var(--ok); }
+  .mark.cancel { background: var(--ok); }
+  .mark.dim { background: #3a4553; }
+  .bar { position: absolute; top: 9px; height: 12px; background: #c2571a; opacity: .55; border-radius: 2px; }
+  .bar.ok { background: #2f8f6b; opacity: .55; }
+  .axis { position: relative; height: 18px; margin-left: 84px; font: 10.5px var(--mono); color: var(--dim); }
+  .axis span { position: absolute; transform: translateX(-50%); }
+  .strip { display: flex; gap: 1px; margin: 4px 0 8px; flex-wrap: nowrap; }
+  .strip b { height: 16px; border-radius: 2px; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--dim); margin-bottom: 10px; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } .kv { grid-template-columns: 1fr; } }
+  .note { font-size: 12px; color: var(--dim); margin: 10px 0 0; }
+  .tag { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--dim); }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; font-size: 12px; color: var(--dim); }
+  footer { color: #5d6a7a; font-size: 11.5px; margin-top: 26px; line-height: 1.7; }
+  code.inline { font-family: var(--mono); font-size: 11.5px; background: #0f141a; padding: 1px 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>BX-Vault <span>— 지갑에서 직접 돌려보는 데모</span></h1>
+  <p class="sub">노트 하나(P2TR, 2-리프), 사전서명 취소, 사전서명 갱신 체인, 그리고 80바이트 SMS 결제. 서버도 로그인도 없이 이 파일 하나로 돈다.</p>
+  <div id="selftest" class="badge">자체 검증 계산 중…</div>
+</header>
+
+<!-- ① 예치와 플로트 -->
+<section id="p1">
+  <h2>① 예치와 플로트 <em>deposit &amp; the 1% float</em></h2>
+  <p class="lead">예치하면 노트 하나와, hot 키만으로 쓸 수 있는 플로트(작은 출력 여러 개)가 생긴다. hot 키가 새도 잃는 것은 플로트뿐이고, 노트는 확인 지연 D 블록 동안 잠겨 있다.</p>
+  <div class="row">
+    <div class="field">
+      <label>노트 금액 (BTC)</label>
+      <input id="i-note" type="number" min="0.0001" max="10" step="0.01" value="0.1">
+      <div class="hint" id="i-note-sats"></div>
+    </div>
+    <div class="field">
+      <label>플로트 상한 <span id="i-bps-val" class="mono">1.00%</span></label>
+      <input id="i-bps" type="range" min="25" max="200" step="5" value="100">
+      <div class="hint">예치 시 지갑이 강제하는 상한 (합의 규칙 아님)</div>
+    </div>
+    <div class="field">
+      <label>확인 지연 D <span id="i-delay-val" class="mono">144 블록</span></label>
+      <input id="i-delay" type="range" min="12" max="288" step="12" value="144">
+      <div class="hint" id="i-delay-hint"></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div>
+      <dl class="kv" id="note-kv"></dl>
+      <details>
+        <summary>노트 스크립트 두 장 (tapscript)</summary>
+        <div class="hexbox" id="note-scripts"></div>
+      </details>
+    </div>
+    <div>
+      <table><thead><tr><th>출력</th><th>무엇</th><th class="num">sats</th></tr></thead><tbody id="dep-body"></tbody></table>
+      <div class="note" id="dep-summary"></div>
+      <details>
+        <summary>예치 트랜잭션 (서명 완료, 16진)</summary>
+        <div class="hexbox" id="dep-hex"></div>
+      </details>
+    </div>
+  </div>
+
+  <h3 style="font-size:13px;margin:18px 0 4px">플로트 불변식</h3>
+  <div id="float-check"></div>
+  <div class="btns">
+    <button id="btn-overissue">상한을 넘겨 발행해 본다</button>
+    <button id="btn-leak">hot 키가 유출됐다면?</button>
+  </div>
+  <div id="leak-box"></div>
+</section>
+
+<!-- ② 갱신 체인 -->
+<section id="p2">
+  <h2>② 사전서명 갱신 체인 <em>R1 → R2 → R3, P2A 앵커, BIP-68 간격</em></h2>
+  <p class="lead">콜드 키는 예치할 때 체인 전체에 서명하고 그 뒤로 오프라인이다. 갱신은 휴대폰이 0-사토시 P2A 앵커와 자기 UTXO를 함께 내는 1P1C 패키지로 민다. 체인을 훔친 사람이 얼마나 빨리 hot 리프를 열 수 있는지가 아래 타임라인이다.</p>
+  <div class="row">
+    <div class="field">
+      <label>단계 수 <span id="i-stages-val" class="mono">3</span></label>
+      <input id="i-stages" type="range" min="2" max="6" step="1" value="3">
+      <div class="hint">체인 하나가 덮는 기간</div>
+    </div>
+    <div class="field">
+      <label>BIP-68 단계 간격 <span id="i-spacing-val" class="mono">36 블록</span></label>
+      <input id="i-spacing" type="range" min="0" max="144" step="12" value="36">
+      <div class="hint">0이면 간격 없음 (단계당 1블록)</div>
+    </div>
+    <div class="field">
+      <label>정상 갱신 주기 <span id="i-interval-val" class="mono">72 블록</span></label>
+      <input id="i-interval" type="range" min="36" max="288" step="12" value="72">
+      <div class="hint" id="i-interval-hint"></div>
+    </div>
+  </div>
+
+  <div class="timeline" id="timeline"></div>
+  <div id="chain-verdict"></div>
+
+  <div class="btns">
+    <button id="btn-thief" class="primary">도둑이 체인을 훔쳤다</button>
+    <button id="btn-tower">타워가 조기 갱신을 감지했다</button>
+    <button id="btn-reset2">되돌리기</button>
+  </div>
+  <div id="chain-story"></div>
+
+  <table style="margin-top:14px"><thead><tr>
+    <th>단계</th><th>txid</th><th class="num">값 (sats)</th><th class="num">vB</th><th class="num">nSequence</th><th class="num">취소 vB</th>
+  </tr></thead><tbody id="chain-rows"></tbody></table>
+  <div class="note" id="chain-cost"></div>
+</section>
+
+<!-- ③ bx1 -->
+<section id="p3">
+  <h2>③ bx1: SMS 한 통에 80바이트 <em>feature phone, no data connection</em></h2>
+  <p class="lead">완성된 키패스 지출을 16바이트 설명 + 64바이트 서명으로 줄인다. 서명이 트랜잭션 전체를 덮으므로 중계자는 목적지도 금액도 수수료도 바꿀 수 없다.</p>
+  <div class="row">
+    <div class="field">
+      <label>보낼 금액 (sats)</label>
+      <input id="i-amt" type="number" min="1000" max="1999699" step="1000" value="50000">
+      <div class="hint" id="i-amt-hint"></div>
+    </div>
+    <div class="field">
+      <label>수수료율 <span id="i-rate-val" class="mono">10 sat/vB</span></label>
+      <input id="i-rate" type="range" min="1" max="60" step="1" value="10">
+      <div class="hint" id="i-rate-hint"></div>
+    </div>
+    <div class="field">
+      <label>받는 사람 id</label>
+      <input id="i-rec" type="number" min="1" max="20000" step="1" value="9001">
+      <div class="hint">중계자 디렉터리의 id (32비트)</div>
+    </div>
+  </div>
+
+  <div class="legend" id="bx-legend"></div>
+  <div class="strip" id="bx-strip"></div>
+  <table style="margin-bottom:10px"><thead><tr><th>필드</th><th class="num">비트</th><th class="num">값</th></tr></thead><tbody id="bx-fields"></tbody></table>
+
+  <dl class="kv">
+    <dt>payload (16 B)</dt><dd id="bx-payload"></dd>
+    <dt>SMS 텍스트</dt><dd id="bx-text" class="mono" style="color:#f0b464"></dd>
+    <dt>글자 수</dt><dd id="bx-chars"></dd>
+    <dt>서명 (64 B)</dt><dd id="bx-sig"></dd>
+  </dl>
+  <div class="btns">
+    <button id="btn-tamper-amt">금액을 1사토시 올려 본다</button>
+    <button id="btn-tamper-sig">서명 한 비트를 뒤집는다</button>
+    <button id="btn-reset3">되돌리기</button>
+  </div>
+  <div id="bx-verify"></div>
+  <details>
+    <summary>중계자가 펼친 트랜잭션 (16진)</summary>
+    <div class="hexbox" id="bx-txhex"></div>
+  </details>
+</section>
+
+<footer>
+  프로토타입이며 regtest에서만 검증했다. 실제 자금을 넣지 말 것. 서명·스크립트·직렬화는 이 페이지 안에서 실제로 계산되고,
+  표시되는 주소·txid·vB는 Bitcoin Core와 같은 값이 나오도록 맞춰 두었다. 키는 데모용으로 고정 문자열의 해시에서 유도한다.
+</footer>
+</main>
+
+<script id="bx-core">
+/* ===========================================================================
+   BX-Vault demo core, part 1: bytes, sha256, secp256k1, BIP-340.
+   Everything here is written out rather than imported: the demo has to work
+   as one file opened from disk, with no network and no build step.
+   =========================================================================== */
+var BX = (function () {
+  "use strict";
+
+  /* ---- bytes ------------------------------------------------------------ */
+  function hex(b) {
+    var s = "", i;
+    for (i = 0; i < b.length; i++) s += (b[i] < 16 ? "0" : "") + b[i].toString(16);
+    return s;
+  }
+  function unhex(h) {
+    h = h.replace(/\s+/g, "");
+    if (h.length % 2) throw new Error("odd hex length");
+    var o = new Uint8Array(h.length / 2), i;
+    for (i = 0; i < o.length; i++) o[i] = parseInt(h.substr(i * 2, 2), 16);
+    return o;
+  }
+  function cat() {
+    var n = 0, i, k = 0, o;
+    for (i = 0; i < arguments.length; i++) n += arguments[i].length;
+    o = new Uint8Array(n);
+    for (i = 0; i < arguments.length; i++) { o.set(arguments[i], k); k += arguments[i].length; }
+    return o;
+  }
+  function eq(a, b) {
+    var i;
+    if (a.length !== b.length) return false;
+    for (i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function lt(a, b) {
+    var i, n = Math.min(a.length, b.length);
+    for (i = 0; i < n; i++) { if (a[i] !== b[i]) return a[i] < b[i]; }
+    return a.length < b.length;
+  }
+  function utf8(s) {
+    var o = new Uint8Array(s.length), i;
+    for (i = 0; i < s.length; i++) o[i] = s.charCodeAt(i) & 0xff;
+    return o;
+  }
+  function le32(v) {
+    v = v >>> 0;
+    return new Uint8Array([v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]);
+  }
+  function be32(v) {
+    v = v >>> 0;
+    return new Uint8Array([(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]);
+  }
+  function le64(v) {
+    var o = new Uint8Array(8), x = BigInt(v), i;
+    for (i = 0; i < 8; i++) { o[i] = Number(x & 255n); x >>= 8n; }
+    return o;
+  }
+  function b32(v) {                                   // a 256-bit value, big endian
+    var o = new Uint8Array(32), x = BigInt(v), i;
+    for (i = 31; i >= 0; i--) { o[i] = Number(x & 255n); x >>= 8n; }
+    return o;
+  }
+  function bu(b) {                                    // bytes -> bigint
+    var v = BigInt(0), i;
+    for (i = 0; i < b.length; i++) v = (v << 8n) | BigInt(b[i]);
+    return v;
+  }
+  function cs(n) {                                    // Bitcoin compact size
+    var o;
+    if (n < 0xfd) return new Uint8Array([n]);
+    if (n <= 0xffff) return new Uint8Array([0xfd, n & 255, (n >>> 8) & 255]);
+    if (n <= 0xffffffff) return cat(new Uint8Array([0xfe]), le32(n));
+    o = new Uint8Array(9); o[0] = 0xff;
+    o[1] = n & 255; o[2] = (n >>> 8) & 255; o[3] = (n >>> 16) & 255; o[4] = (n >>> 24) & 255;
+    return o;
+  }
+  function readCs(b, off) {
+    var v = b[off];
+    if (v < 0xfd) return [v, off + 1];
+    if (v === 0xfd) return [b[off + 1] | (b[off + 2] << 8), off + 3];
+    if (v === 0xfe) return [b[off + 1] | (b[off + 2] << 8) | (b[off + 3] << 16) | (b[off + 4] << 24), off + 5];
+    return [b[off + 1] | (b[off + 2] << 8) | (b[off + 3] << 16) | (b[off + 4] << 24), off + 9];
+  }
+  function push(data) {                               // minimal script push
+    if (data.length < 0x4c) return cat(new Uint8Array([data.length]), data);
+    if (data.length <= 0xff) return cat(new Uint8Array([0x4c, data.length]), data);
+    return cat(new Uint8Array([0x4d, data.length & 255, data.length >> 8]), data);
+  }
+  function numPush(v) {                               // CScriptNum push, as btclib_min does
+    var o, x, first;
+    if (v === 0) return new Uint8Array([0x00]);
+    if (v >= 1 && v <= 16) return new Uint8Array([0x50 + v]);
+    o = [];
+    x = Math.abs(v);
+    while (x > 0) { o.push(x & 255); x >>= 8; }
+    if (o[o.length - 1] & 0x80) o.push(v < 0 ? 0x80 : 0x00);
+    else if (v < 0) o[o.length - 1] |= 0x80;
+    return push(new Uint8Array(o));
+  }
+
+  /* ---- sha256 ----------------------------------------------------------- */
+  var SHK = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  function rotr(x, n) { return ((x >>> n) | (x << (32 - n))) >>> 0; }
+  function sha256(msg) {
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+             0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var len = msg.length, total = ((len + 9 + 63) >> 6) << 6;
+    var buf = new Uint8Array(total), W = new Int32Array(64), i, j, t1, t2;
+    var a, b, c, d, e, f, g, h, S0, S1, ch, maj;
+    buf.set(msg);
+    buf[len] = 0x80;
+    var bits = len * 8;
+    for (i = 0; i < 4; i++) buf[total - 1 - i] = (bits >>> (8 * i)) & 255;
+    for (j = 0; j < total; j += 64) {
+      for (i = 0; i < 16; i++) {
+        W[i] = (buf[j + i * 4] << 24) | (buf[j + i * 4 + 1] << 16) |
+               (buf[j + i * 4 + 2] << 8) | buf[j + i * 4 + 3];
+      }
+      for (i = 16; i < 64; i++) {
+        S0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+        S1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+        W[i] = (W[i - 16] + S0 + W[i - 7] + S1) | 0;
+      }
+      a = H[0]; b = H[1]; c = H[2]; d = H[3]; e = H[4]; f = H[5]; g = H[6]; h = H[7];
+      for (i = 0; i < 64; i++) {
+        S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        ch = (e & f) ^ (~e & g);
+        t1 = (h + S1 + ch + SHK[i] + W[i]) | 0;
+        S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        maj = (a & b) ^ (a & c) ^ (b & c);
+        t2 = (S0 + maj) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0;
+        d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+    }
+    var out = new Uint8Array(32);
+    for (i = 0; i < 8; i++) {
+      out[i * 4] = (H[i] >>> 24) & 255; out[i * 4 + 1] = (H[i] >>> 16) & 255;
+      out[i * 4 + 2] = (H[i] >>> 8) & 255; out[i * 4 + 3] = H[i] & 255;
+    }
+    return out;
+  }
+  function sha256d(b) { return sha256(sha256(b)); }
+  function taggedHash(tag, msg) {
+    var t = sha256(utf8(tag));
+    return sha256(cat(t, t, msg));
+  }
+
+  /* ---- secp256k1 -------------------------------------------------------- */
+  var CP = BigInt("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F");
+  var CN = BigInt("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141");
+  var GX = BigInt("0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798");
+  var GY = BigInt("0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8");
+  var G = [GX, GY];
+
+  function mod(a, m) { var r = a % m; return r < 0n ? r + m : r; }
+  function inv(a, m) {
+    var oldR = mod(a, m), r = m, oldS = 1n, s = 0n, q, tmp;
+    while (r !== 0n) {
+      q = oldR / r;
+      tmp = oldR; oldR = r; r = tmp - q * r;
+      tmp = oldS; oldS = s; s = tmp - q * s;
+    }
+    if (oldR !== 1n) throw new Error("no inverse");
+    return mod(oldS, m);
+  }
+  function powm(b, e, m) {
+    var r = 1n; b = mod(b, m);
+    while (e > 0n) { if (e & 1n) r = (r * b) % m; b = (b * b) % m; e >>= 1n; }
+    return r;
+  }
+  function padd(A, B) {
+    var l, x3, y3;
+    if (A === null) return B;
+    if (B === null) return A;
+    if (A[0] === B[0]) {
+      if (mod(A[1] + B[1], CP) === 0n) return null;
+      l = mod(3n * A[0] * A[0] % CP * inv(2n * A[1], CP), CP);
+    } else {
+      l = mod((B[1] - A[1]) * inv(B[0] - A[0], CP), CP);
+    }
+    x3 = mod(l * l - A[0] - B[0], CP);
+    y3 = mod(l * (A[0] - x3) - A[1], CP);
+    return [x3, y3];
+  }
+  function pmul(A, k) {
+    var R = null, Q = A;
+    k = mod(k, CN);
+    if (k === 0n) return null;
+    while (k > 0n) {
+      if (k & 1n) R = padd(R, Q);
+      Q = padd(Q, Q);
+      k >>= 1n;
+    }
+    return R;
+  }
+  function liftX(x) {
+    var y, y2;
+    if (x <= 0n || x >= CP) return null;
+    y2 = mod(x * x * x + 7n, CP);
+    y = powm(y2, (CP + 1n) / 4n, CP);
+    if ((y * y) % CP !== y2) return null;
+    return [x, (y & 1n) ? CP - y : y];
+  }
+  function xonly(seckey) {
+    var pt = pmul(G, bu(seckey));
+    if (pt === null) throw new Error("bad key");
+    return b32(pt[0]);
+  }
+  function evenY(seckey) {
+    var d = bu(seckey), pt = pmul(G, d);
+    return (pt[1] & 1n) ? CN - d : d;
+  }
+  function schnorrSign(msg, seckey, aux) {
+    aux = aux || new Uint8Array(32);
+    var d0 = bu(seckey), pt, d, t, k0, R, k, e, sig, Ax;
+    if (d0 < 1n || d0 >= CN) throw new Error("bad seckey");
+    pt = pmul(G, d0);
+    d = (pt[1] & 1n) ? CN - d0 : d0;
+    t = d ^ bu(taggedHash("BIP0340/aux", aux));
+    Ax = b32(pt[0]);
+    k0 = bu(taggedHash("BIP0340/nonce", cat(b32(t), Ax, msg))) % CN;
+    if (k0 === 0n) throw new Error("nonce zero");
+    R = pmul(G, k0);
+    k = (R[1] & 1n) ? CN - k0 : k0;
+    e = bu(taggedHash("BIP0340/challenge", cat(b32(R[0]), Ax, msg))) % CN;
+    sig = cat(b32(R[0]), b32((k + e * d) % CN));
+    if (!schnorrVerify(msg, Ax, sig)) throw new Error("self-verify failed");
+    return sig;
+  }
+  function schnorrVerify(msg, pubkey, sig) {
+    var pt, r, s, e, R;
+    if (pubkey.length !== 32 || sig.length !== 64) return false;
+    pt = liftX(bu(pubkey));
+    if (pt === null) return false;
+    r = bu(sig.slice(0, 32));
+    s = bu(sig.slice(32));
+    if (r >= CP || s >= CN) return false;
+    e = bu(taggedHash("BIP0340/challenge", cat(sig.slice(0, 32), pubkey, msg))) % CN;
+    R = padd(pmul(G, s), pmul(pt, CN - e));
+    if (R === null || (R[1] & 1n) !== 0n || R[0] !== r) return false;
+    return true;
+  }
+
+  /* ---- BIP-341 / taproot ------------------------------------------------ */
+  var LEAF_VER = 0xc0;
+  var NUMS = unhex("50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0");
+  var OP_CSV = 0xb2, OP_DROP = 0x75, OP_CHECKSIG = 0xac;
+
+  function tapleafHash(script, ver) {
+    return taggedHash("TapLeaf", cat(new Uint8Array([ver === undefined ? LEAF_VER : ver]),
+                                     cs(script.length), script));
+  }
+  function tapbranchHash(a, b) {
+    return lt(b, a) ? taggedHash("TapBranch", cat(b, a)) : taggedHash("TapBranch", cat(a, b));
+  }
+  function taprootTweak(internal, merkleRoot) {
+    var t = taggedHash("TapTweak", cat(internal, merkleRoot || new Uint8Array(0)));
+    var Ppt = liftX(bu(internal)), Q;
+    if (Ppt === null) throw new Error("bad internal key");
+    Q = padd(Ppt, pmul(G, bu(t)));
+    return { key: b32(Q[0]), parity: Number(Q[1] & 1n) };
+  }
+  function taprootTweakSeckey(seckey, merkleRoot) {
+    var d = evenY(seckey), Ax = b32(pmul(G, d)[0]);
+    var t = bu(taggedHash("TapTweak", cat(Ax, merkleRoot || new Uint8Array(0))));
+    return b32((d + t) % CN);
+  }
+  function p2trSpk(outputKey) { return cat(new Uint8Array([0x51, 0x20]), outputKey); }
+  function controlBlock(internal, path, parity, ver) {
+    return cat(new Uint8Array([((ver === undefined ? LEAF_VER : ver) | parity)]), internal,
+               cat.apply(null, path.length ? path : [new Uint8Array(0)]));
+  }
+  function tree2(leaves) {                            // the two-leaf case, paths bottom-up
+    var root = tapbranchHash(leaves[0], leaves[1]);
+    return { root: root, paths: [[leaves[1]], [leaves[0]]] };
+  }
+
+  /* ---- bech32m (BIP-350) ------------------------------------------------ */
+  var CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+  function polymod(values) {
+    var GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+    var chk = 1, i, b, j;
+    for (i = 0; i < values.length; i++) {
+      b = chk >> 25;
+      chk = ((chk & 0x1ffffff) << 5) ^ values[i];
+      for (j = 0; j < 5; j++) if ((b >> j) & 1) chk ^= GEN[j];
+    }
+    return chk;
+  }
+  function hrpExpand(hrp) {
+    var out = [], i;
+    for (i = 0; i < hrp.length; i++) out.push(hrp.charCodeAt(i) >> 5);
+    out.push(0);
+    for (i = 0; i < hrp.length; i++) out.push(hrp.charCodeAt(i) & 31);
+    return out;
+  }
+  function convertbits(data, from, to) {
+    var acc = 0, bits = 0, out = [], i, maxv = (1 << to) - 1, v;
+    for (i = 0; i < data.length; i++) {
+      acc = (acc << from) | data[i];
+      bits += from;
+      while (bits >= to) { bits -= to; out.push((acc >> bits) & maxv); }
+    }
+    if (bits > 0) out.push((acc << (to - bits)) & maxv);
+    return out;
+  }
+  function bech32m(hrp, witver, prog) {
+    var data = [witver].concat(convertbits(Array.prototype.slice.call(prog), 8, 5));
+    var values = hrpExpand(hrp).concat(data).concat([0, 0, 0, 0, 0, 0]);
+    var pm = polymod(values) ^ 0x2bc830a3, out = hrp + "1", i;
+    for (i = 0; i < data.length; i++) out += CHARSET[data[i]];
+    for (i = 0; i < 6; i++) out += CHARSET[(pm >> (5 * (5 - i))) & 31];
+    return out;
+  }
+
+  return {
+    hex: hex, unhex: unhex, cat: cat, eq: eq, lt: lt, utf8: utf8,
+    le32: le32, be32: be32, le64: le64, b32: b32, bu: bu, cs: cs, readCs: readCs,
+    push: push, numPush: numPush,
+    sha256: sha256, sha256d: sha256d, taggedHash: taggedHash,
+    CP: CP, CN: CN, G: G, padd: padd, pmul: pmul, liftX: liftX, powm: powm, mod: mod,
+    xonly: xonly, evenY: evenY, schnorrSign: schnorrSign, schnorrVerify: schnorrVerify,
+    LEAF_VER: LEAF_VER, NUMS: NUMS, OP_CSV: OP_CSV, OP_DROP: OP_DROP, OP_CHECKSIG: OP_CHECKSIG,
+    tapleafHash: tapleafHash, tapbranchHash: tapbranchHash, taprootTweak: taprootTweak,
+    taprootTweakSeckey: taprootTweakSeckey, p2trSpk: p2trSpk, controlBlock: controlBlock,
+    tree2: tree2, bech32m: bech32m
+  };
+})();
+
+/* ===========================================================================
+   BX-Vault demo core, part 2: transactions, the BIP-341 sighash, the vault's
+   transactions, the refresh chain, and the bx1 blob.
+   =========================================================================== */
+(function () {
+  "use strict";
+  var X = BX;
+
+  /* ---- transactions ----------------------------------------------------- */
+  function Tx(version, locktime) {
+    this.version = version;
+    this.locktime = locktime || 0;
+    this.ins = [];
+    this.outs = [];
+  }
+  Tx.prototype.body = function () {
+    var out = [X.le32(this.version), X.cs(this.ins.length)], i, ti;
+    for (i = 0; i < this.ins.length; i++) {
+      ti = this.ins[i];
+      out.push(ti.txid, X.le32(ti.vout), X.cs(ti.scriptSig.length), ti.scriptSig, X.le32(ti.sequence));
+    }
+    out.push(X.cs(this.outs.length));
+    for (i = 0; i < this.outs.length; i++) {
+      out.push(X.le64(this.outs[i].value), X.cs(this.outs[i].spk.length), this.outs[i].spk);
+    }
+    out.push(X.le32(this.locktime));
+    return X.cat.apply(null, out);
+  };
+  Tx.prototype.serialize = function (withWitness) {
+    var body = this.body(), hasWit = false, i, j, out, ti;
+    for (i = 0; i < this.ins.length; i++) if (this.ins[i].witness && this.ins[i].witness.length) hasWit = true;
+    if (!(withWitness !== false && hasWit)) return body;
+    out = [X.le32(this.version), new Uint8Array([0x00, 0x01]), X.cs(this.ins.length)];
+    for (i = 0; i < this.ins.length; i++) {
+      ti = this.ins[i];
+      out.push(ti.txid, X.le32(ti.vout), X.cs(ti.scriptSig.length), ti.scriptSig, X.le32(ti.sequence));
+    }
+    out.push(X.cs(this.outs.length));
+    for (i = 0; i < this.outs.length; i++) {
+      out.push(X.le64(this.outs[i].value), X.cs(this.outs[i].spk.length), this.outs[i].spk);
+    }
+    for (i = 0; i < this.ins.length; i++) {
+      ti = this.ins[i];
+      out.push(X.cs((ti.witness || []).length));
+      for (j = 0; j < (ti.witness || []).length; j++) {
+        out.push(X.cs(ti.witness[j].length), ti.witness[j]);
+      }
+    }
+    out.push(X.le32(this.locktime));
+    return X.cat.apply(null, out);
+  };
+  Tx.prototype.txid = function () { return X.sha256d(this.body()); };
+  Tx.prototype.wtxid = function () { return X.sha256d(this.serialize(true)); };
+  Tx.prototype.weight = function () {
+    return this.body().length * 3 + this.serialize(true).length;
+  };
+  Tx.prototype.vsize = function () { return Math.ceil(this.weight() / 4); };
+  function txin(txid, vout, sequence, witness) {
+    return { txid: txid, vout: vout, scriptSig: new Uint8Array(0),
+             sequence: sequence === undefined ? 0xffffffff : sequence, witness: witness || [] };
+  }
+  function txout(value, spk) { return { value: value, spk: spk }; }
+
+  /* ---- BIP-341 sighash ------------------------------------------------ */
+  var SIGHASH_DEFAULT = 0x00, SIGHASH_ALL = 0x01, SIGHASH_NONE = 0x02, SIGHASH_SINGLE = 0x03,
+      SIGHASH_ANYONECANPAY = 0x80;
+  function u32le(v) { return X.le32(v); }
+  function u64le(v) { return X.le64(v); }
+
+  function taprootSighash(tx, index, prevouts, hashType, extFlag, leafHash) {
+    hashType = hashType === undefined ? SIGHASH_DEFAULT : hashType;
+    extFlag = extFlag || 0;
+    var anyone = !!(hashType & SIGHASH_ANYONECANPAY),
+        outType = hashType & 0x03,
+        ss = [new Uint8Array([hashType]), X.le32(tx.version), X.le32(tx.locktime)],
+        i, ti, p;
+    if (!anyone) {
+      var prevoutsHash = [], values = [], scripts = [], seqs = [];
+      for (i = 0; i < tx.ins.length; i++) {
+        prevoutsHash.push(tx.ins[i].txid, X.le32(tx.ins[i].vout));
+        values.push(X.le64(prevouts[i].value));
+        scripts.push(X.cs(prevouts[i].spk.length), prevouts[i].spk);
+        seqs.push(X.le32(tx.ins[i].sequence));
+      }
+      ss.push(X.sha256(X.cat.apply(null, prevoutsHash)));
+      ss.push(X.sha256(X.cat.apply(null, values)));
+      ss.push(X.sha256(X.cat.apply(null, scripts)));
+      ss.push(X.sha256(X.cat.apply(null, seqs)));
+    }
+    if (outType !== SIGHASH_NONE && outType !== SIGHASH_SINGLE) {
+      var outs = [];
+      for (i = 0; i < tx.outs.length; i++) {
+        outs.push(X.le64(tx.outs[i].value), X.cs(tx.outs[i].spk.length), tx.outs[i].spk);
+      }
+      ss.push(X.sha256(X.cat.apply(null, outs)));
+    }
+    ss.push(new Uint8Array([extFlag * 2]));
+    if (anyone) {
+      ti = tx.ins[index]; p = prevouts[index];
+      ss.push(ti.txid, X.le32(ti.vout), X.le64(p.value), X.cs(p.spk.length), p.spk, X.le32(ti.sequence));
+    } else {
+      ss.push(X.le32(index));
+    }
+    if (outType === SIGHASH_SINGLE) {
+      var o = tx.outs[index];
+      ss.push(X.sha256(X.cat(X.le64(o.value), X.cs(o.spk.length), o.spk)));
+    }
+    if (extFlag === 1) {
+      ss.push(leafHash, new Uint8Array([0x00]), X.le32(0xffffffff));
+    }
+    return X.taggedHash("TapSighash", X.cat(new Uint8Array([0x00]), X.cat.apply(null, ss)));
+  }
+
+  /* ---- keys and the note ----------------------------------------------- */
+  function k(seed) { return X.sha256(X.utf8("BXVAULT/" + seed)); }
+  var K = { cold: k("cold"), hot: k("hot"), user: k("user"), merchant: k("merchant"),
+            fee0: k("feewallet0") };
+  var D_DELAY = 144;
+  var FLOAT_BPS = 100;
+  var VOUCHER_EACH = 50000;
+  var ANCHOR = 0;
+
+  function buildNote(delay) {
+    delay = delay || D_DELAY;
+    var hotPk = X.xonly(K.hot), coldPk = X.xonly(K.cold);
+    var sHot = X.cat(X.numPush(delay), new Uint8Array([X.OP_CSV, X.OP_DROP]),
+                     X.push(hotPk), new Uint8Array([X.OP_CHECKSIG]));
+    var sCold = X.cat(X.push(coldPk), new Uint8Array([X.OP_CHECKSIG]));
+    var lHot = X.tapleafHash(sHot), lCold = X.tapleafHash(sCold);
+    var t = X.tree2([lHot, lCold]);
+    var tw = X.taprootTweak(X.NUMS, t.root);
+    return {
+      delay: delay, hotPk: hotPk, coldPk: coldPk,
+      sHot: sHot, sCold: sCold, lHot: lHot, lCold: lCold,
+      root: t.root, outputKey: tw.key, parity: tw.parity,
+      ctrlHot: X.controlBlock(X.NUMS, t.paths[0], tw.parity),
+      ctrlCold: X.controlBlock(X.NUMS, t.paths[1], tw.parity),
+      spk: X.p2trSpk(tw.key),
+      address: X.bech32m("bc", 1, tw.key)
+    };
+  }
+  function buildVoucher() {
+    var hotPk = X.xonly(K.hot);
+    var script = X.cat(X.push(hotPk), new Uint8Array([X.OP_CHECKSIG]));
+    var leaf = X.tapleafHash(script);
+    var t = X.tree2([leaf, leaf]);
+    // a single leaf: the root IS the leaf, and the control block is empty
+    var tw = X.taprootTweak(X.NUMS, leaf);
+    return { script: script, leaf: leaf, spk: X.p2trSpk(tw.key), parity: tw.parity,
+             ctrl: X.controlBlock(X.NUMS, [], tw.parity) };
+  }
+
+  function p2aSpk() { return new Uint8Array([0x51, 0x02, 0x4e, 0x73]); }
+  function p2trFor(sk) {
+    return X.p2trSpk(X.taprootTweak(X.xonly(sk), null).key);
+  }
+
+  /* ---- the deposit ----------------------------------------------------- */
+  function buildDeposit(noteValue, bps, delay) {
+    bps = bps === undefined ? FLOAT_BPS : bps;
+    var note = buildNote(delay), voucher = buildVoucher();
+    var cap = Math.floor(noteValue * bps / 10000);
+    var n = Math.floor(cap / VOUCHER_EACH);
+    var floatTotal = n * VOUCHER_EACH;
+    var fundValue = noteValue + floatTotal + 20000;
+    var fund = new Tx(2, 0);
+    fund.ins.push(txin(X.sha256(X.utf8("fake-prevout")), 0, 0xffffffff));
+    fund.outs.push(txout(fundValue, p2trFor(K.user)));
+    var dep = new Tx(3, 0);
+    dep.ins.push(txin(fund.txid(), 0, 0xffffffff));
+    dep.outs.push(txout(noteValue, note.spk));
+    var i;
+    for (i = 0; i < n; i++) dep.outs.push(txout(VOUCHER_EACH, voucher.spk));
+    dep.outs.push(txout(ANCHOR, p2aSpk()));
+    // the user signs their own funding input (key path)
+    var prev = [txout(fundValue, p2trFor(K.user))];
+    var msg = taprootSighash(dep, 0, prev, SIGHASH_DEFAULT, 0, null);
+    dep.ins[0].witness = [X.schnorrSign(msg, X.taprootTweakSeckey(K.user, null), null)];
+    return { note: note, voucher: voucher, fund: fund, tx: dep, noteValue: noteValue,
+             cap: cap, vouchers: n, voucherEach: VOUCHER_EACH, floatTotal: floatTotal,
+             fundValue: fundValue, prevouts: prev };
+  }
+
+  /* ---- the pre-signed cancel ------------------------------------------- */
+  function buildCancel(dep, feeSats) {
+    feeSats = feeSats === undefined ? 500 : feeSats;
+    var note = dep.note;
+    var dest = p2trFor(K.cold);
+    var tx = new Tx(3, 0);
+    tx.ins.push(txin(dep.tx.txid(), 0, 0xffffffff));
+    tx.outs.push(txout(dep.noteValue - feeSats, dest));
+    var prev = [txout(dep.noteValue, note.spk)];
+    var ht = SIGHASH_ANYONECANPAY | SIGHASH_ALL;
+    var msg = taprootSighash(tx, 0, prev, ht, 1, note.lCold);
+    var sig = X.cat(X.schnorrSign(msg, K.cold, null), new Uint8Array([ht]));
+    tx.ins[0].witness = [sig, note.sCold, note.ctrlCold];
+    return { tx: tx, fee: feeSats, prevouts: prev, sig: sig, hashType: ht, dest: dest };
+  }
+
+  /* ---- a voucher spend (hot key, no delay) ----------------------------- */
+  function buildVoucherSpend(dep, vout, value, feeSats) {
+    feeSats = feeSats === undefined ? 300 : feeSats;
+    var tx = new Tx(3, 0);
+    tx.ins.push(txin(dep.tx.txid(), vout, 0xffffffff));
+    tx.outs.push(txout(value - feeSats, p2trFor(K.merchant)));
+    var prev = [txout(value, dep.voucher.spk)];
+    var msg = taprootSighash(tx, 0, prev, SIGHASH_ALL, 1, dep.voucher.leaf);
+    var sig = X.cat(X.schnorrSign(msg, K.hot, null), new Uint8Array([SIGHASH_ALL]));
+    tx.ins[0].witness = [sig, dep.voucher.script, dep.voucher.ctrl];
+    return { tx: tx, prevouts: prev, fee: feeSats };
+  }
+
+  /* ---- the pre-signed refresh chain ------------------------------------ */
+  function buildChain(dep, stages, spacing) {
+    stages = stages || 3;
+    spacing = spacing === undefined ? 0 : spacing;
+    var out = [], prevTxid = dep.tx.txid(), value = dep.noteValue, i, tx;
+    for (i = 1; i <= stages; i++) {
+      tx = new Tx(3, 0);
+      tx.ins.push(txin(prevTxid, 0, spacing ? spacing : 0xffffffff));
+      tx.outs.push(txout(value - ANCHOR, dep.note.spk));
+      tx.outs.push(txout(ANCHOR, p2aSpk()));
+      var prev = [txout(value, dep.note.spk)];
+      var msg = taprootSighash(tx, 0, prev, SIGHASH_ALL, 1, dep.note.lCold);
+      var sig = X.cat(X.schnorrSign(msg, K.cold, null), new Uint8Array([SIGHASH_ALL]));
+      tx.ins[0].witness = [sig, dep.note.sCold, dep.note.ctrlCold];
+      out.push({ stage: i, tx: tx, prevouts: prev, valueIn: value, valueOut: value - ANCHOR });
+      prevTxid = tx.txid();
+      value -= ANCHOR;
+    }
+    return out;
+  }
+
+  function stageCancel(chainStage, feeSats) {
+    feeSats = feeSats === undefined ? 500 : feeSats;
+    var tx = new Tx(3, 0);
+    tx.ins.push(txin(chainStage.tx.txid(), 0, 0xffffffff));
+    tx.outs.push(txout(chainStage.valueOut - feeSats, p2trFor(K.cold)));
+    var prev = [txout(chainStage.valueOut, null)];
+    return { tx: tx, fee: feeSats };
+  }
+
+  /* ---- the anchor child, the phone's one job --------------------------- */
+  function buildChild(stage, phoneUtxo, feeSats) {
+    var anchorValue = stage.tx.outs[1].value;
+    var change = X.p2trSpk(X.taprootTweak(X.xonly(K.fee0), null).key);
+    var tx = new Tx(3, 0);
+    tx.ins.push(txin(stage.tx.txid(), 1, 0xffffffff));
+    tx.ins.push(txin(phoneUtxo.txid, 0, 0xffffffff));
+    tx.outs.push(txout(anchorValue + phoneUtxo.value - feeSats, change));
+    var prev = [txout(anchorValue, p2aSpk()), txout(phoneUtxo.value, phoneUtxo.spk)];
+    var msg = taprootSighash(tx, 1, prev, SIGHASH_ALL, 0, null);
+    tx.ins[1].witness = [X.cat(X.schnorrSign(msg, K.fee0, null), new Uint8Array([SIGHASH_ALL]))];
+    return { tx: tx, prevouts: prev, fee: feeSats };
+  }
+
+  /* ---- BIP-68 ---------------------------------------------------------- */
+  function csvOk(tx, prevHeight, height) {
+    if (tx.version < 2) return [false, "tx version < 2"];
+    var seq = tx.ins[0].sequence;
+    if (seq & 0x80000000) return [false, "sequence disable bit set"];
+    var req = seq & 0xffff, elapsed = height - prevHeight;
+    if (seq & 0x00400000) return [false, "time-based lock not modelled"];
+    return [elapsed >= req, "elapsed " + elapsed + " vs required " + req];
+  }
+
+  /* ---- bx1: an 80-byte payment in one SMS ------------------------------ */
+  var LAYOUT_V1 = [["version", 2], ["height_delta", 20], ["pos_in_block", 22], ["vout", 12],
+                   ["recipient", 32], ["amount_sat", 40]];
+  var LAYOUT_V2 = [["version", 2], ["height_delta", 20], ["pos_in_block", 16], ["fee_code", 6],
+                   ["vout", 12], ["recipient", 32], ["amount_sat", 40]];
+  var EPOCH_BASE_HEIGHT = 900000, P2TR_DUST = 330, SIG_BYTES = 64;
+
+  function layoutOf(v) { return v === 2 ? LAYOUT_V2 : LAYOUT_V1; }
+  function feeRateForCode(c) { return Math.max(1, Math.floor((c * c + 3) / 4)); }
+  function codeForFeeRate(rate) {
+    var c;
+    for (c = 0; c < 64; c++) if (feeRateForCode(c) >= rate) return c;
+    throw new Error("fee rate above the largest code (993)");
+  }
+  function packBits(fields) {
+    var acc = BigInt(0), i, v, bits;
+    for (i = 0; i < fields.length; i++) {
+      bits = fields[i][1];
+      v = BigInt(fields[i][2]);
+      if (v < 0n || v >= (1n << BigInt(bits))) throw new Error(fields[i][0] + " out of range");
+      acc = (acc << BigInt(bits)) | v;
+    }
+    return X.b32(acc).slice(16);
+  }
+  function unpackBits(raw, version) {
+    var acc = X.bu(raw), lay = layoutOf(version), out = {}, i, bits, mask, v = 0, shift = 0;
+    for (i = lay.length - 1; i >= 0; i--) {
+      bits = lay[i][1];
+      out[lay[i][0]] = Number(acc & ((1n << BigInt(bits)) - 1n));
+      acc >>= BigInt(bits);
+    }
+    return out;
+  }
+  function makePayload(opts) {
+    var v = opts.feeRate === undefined ? 1 : opts.version || 2;
+    var p = { version: v, height_delta: opts.height - EPOCH_BASE_HEIGHT,
+              pos_in_block: opts.pos, vout: opts.vout, recipient: opts.recipient,
+              amount_sat: opts.amount };
+    if (v === 2) p.fee_code = codeForFeeRate(opts.feeRate === undefined ? 1 : opts.feeRate);
+    return p;
+  }
+  function payloadFields(p) {
+    var lay = layoutOf(p.version), i, out = [];
+    for (i = 0; i < lay.length; i++) out.push([lay[i][0], lay[i][1], p[lay[i][0]]]);
+    return out;
+  }
+  function expandTx(p, dir) {
+    var height = EPOCH_BASE_HEIGHT + p.height_delta;
+    var prev = dir.prevout(height, p.pos_in_block, p.vout);
+    var spk = dir.scriptFor(p.recipient);
+    if (p.amount_sat > prev.value) throw new Error("amount exceeds the funding output");
+    var tx = new Tx(2, 0);
+    tx.ins.push(txin(prev.txid, p.vout, 0xfffffffd, [new Uint8Array(SIG_BYTES)]));
+    tx.outs.push(txout(p.amount_sat, spk));
+    if (p.version === 2) {
+      var rate = feeRateForCode(p.fee_code);
+      tx.outs.push(txout(0, prev.spk));
+      var fee = rate * tx.vsize();
+      var change = prev.value - p.amount_sat - fee;
+      if (change >= P2TR_DUST) tx.outs[1].value = change;
+      else {
+        tx.outs.pop();
+        if (prev.value - p.amount_sat < rate * tx.vsize()) {
+          throw new Error("the coin cannot pay the amount plus the fee at " + rate + " sat/vB");
+        }
+      }
+    }
+    return { tx: tx, prevout: prev, spk: spk };
+  }
+  var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  function b64url(bytes) {
+    var out = "", i, n;
+    for (i = 0; i < bytes.length; i += 3) {
+      n = (bytes[i] << 16) | ((bytes[i + 1] || 0) << 8) | (bytes[i + 2] || 0);
+      out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
+      if (i + 1 < bytes.length) out += B64[(n >> 6) & 63];
+      if (i + 2 < bytes.length) out += B64[n & 63];
+    }
+    return out;
+  }
+  function b64urlDecode(text) {
+    var t = text.replace(/\s+/g, "").replace(/^bx1:/i, ""), bits = 0, acc = 0, out = [], i, idx, pad;
+    if (t.length % 4 === 1) throw new Error("impossible length");
+    for (i = 0; i < t.length; i++) {
+      idx = B64.indexOf(t[i]);
+      if (idx < 0) throw new Error("not a bx1 character: " + t[i]);
+      acc = (acc << 6) | idx;
+      bits += 6;
+      if (bits >= 8) { bits -= 8; out.push((acc >> bits) & 255); }
+    }
+    return new Uint8Array(out);
+  }
+  function armor(blob) {
+    var text = "bx1:" + b64url(blob);
+    if (text.length > 160) throw new Error("does not fit one SMS");
+    return text;
+  }
+
+  /* ---- self test ------------------------------------------------------- */
+  function selfTest(expect) {
+    var cases = [], pass = 0, i, row, got;
+    function check(name, got, want) {
+      var ok = String(got) === String(want);
+      if (ok) pass++;
+      cases.push({ name: name, got: String(got), want: String(want), ok: ok });
+    }
+    check("sha256(\"abc\")", X.hex(X.sha256(X.utf8("abc"))), expect.sha256_abc);
+    check("BIP-340 vector 0", X.hex(X.schnorrSign(
+      X.unhex(expect.bip340_msg), X.unhex(expect.bip340_sk), X.unhex(expect.bip340_aux))),
+      expect.bip340_sig);
+    var note = buildNote(D_DELAY);
+    check("note address", note.address, expect.note_address);
+    check("note output key", X.hex(note.outputKey), expect.note_output_key);
+    check("merkle root", X.hex(note.root), expect.note_root);
+    check("control block (cold)", X.hex(note.ctrlCold), expect.note_ctrl_cold);
+    var dep = buildDeposit(10000000, 100, D_DELAY);
+    check("deposit txid", X.hex(dep.tx.txid().slice().reverse()), expect.deposit_txid);
+    check("deposit vsize", dep.tx.vsize(), expect.deposit_vsize);
+    var can = buildCancel(dep, 500);
+    check("cancel txid", X.hex(can.tx.txid().slice().reverse()), expect.cancel_txid);
+    check("cancel vsize", can.tx.vsize(), expect.cancel_vsize);
+    check("cancel signature", X.hex(can.sig), expect.cancel_sig);
+    var chain = buildChain(dep, 3, 0);
+    check("R1 txid", X.hex(chain[0].tx.txid().slice().reverse()), expect.r1_txid);
+    check("R3 txid", X.hex(chain[2].tx.txid().slice().reverse()), expect.r3_txid);
+    check("refresh vsize", chain[1].tx.vsize(), expect.refresh_vsize);
+    var v = buildVoucherSpend(dep, 1, 50000, 300);
+    check("voucher spend vsize", v.tx.vsize(), expect.voucher_vsize);
+    check("voucher spend txid", X.hex(v.tx.txid().slice().reverse()), expect.voucher_txid);
+    // bx1, version 2, against the same example smscodec.py uses
+    var dir = {
+      prevouts: {}, recipients: {},
+      prevout: function (h, pos, vout) {
+        return this.prevouts[h + ":" + pos + ":" + vout];
+      },
+      scriptFor: function (r) { return this.recipients[r]; }
+    };
+    var fundingSpk = p2trFor(X.sha256(X.utf8("smscodec/demo/sender")));
+    dir.prevouts[expect.sms_height + ":1337:0"] = {
+      txid: X.sha256d(X.utf8("demo funding tx")), value: 2000000, spk: fundingSpk
+    };
+    var recSpk = p2trFor(X.sha256(X.utf8("smscodec/demo/recipient")));
+    dir.recipients[9001] = recSpk;
+    var p2 = makePayload({ height: expect.sms_height, pos: 1337, vout: 0, recipient: 9001,
+                           amount: 50000, feeRate: 10 });
+    check("bx1 v2 payload", X.hex(packBits(payloadFields(p2))), expect.bx1_v2_payload);
+    var ex = expandTx(p2, dir);
+    var sig = X.schnorrSign(taprootSighash(ex.tx, 0, [ex.prevout], SIGHASH_DEFAULT, 0, null),
+                            X.taprootTweakSeckey(X.sha256(X.utf8("smscodec/demo/sender")), null), null);
+    var blob = X.cat(packBits(payloadFields(p2)), sig);
+    check("bx1 v2 blob", X.hex(blob), expect.bx1_v2_blob);
+    check("bx1 v2 text", armor(blob), expect.bx1_v2_text);
+    check("expanded tx verifies", X.schnorrVerify(
+      taprootSighash(ex.tx, 0, [ex.prevout], SIGHASH_DEFAULT, 0, null),
+      fundingSpk.slice(2), sig), "true");
+    return { passed: pass, total: cases.length, cases: cases };
+  }
+
+  X.Tx = Tx;
+  X.txin = txin;
+  X.txout = txout;
+  X.taprootSighash = taprootSighash;
+  X.SIGHASH_DEFAULT = SIGHASH_DEFAULT;
+  X.SIGHASH_ALL = SIGHASH_ALL;
+  X.SIGHASH_ANYONECANPAY = SIGHASH_ANYONECANPAY;
+  X.k = k;
+  X.K = K;
+  X.D_DELAY = D_DELAY;
+  X.buildNote = buildNote;
+  X.buildVoucher = buildVoucher;
+  X.buildDeposit = buildDeposit;
+  X.buildCancel = buildCancel;
+  X.buildVoucherSpend = buildVoucherSpend;
+  X.buildChain = buildChain;
+  X.buildChild = buildChild;
+  X.csvOk = csvOk;
+  X.p2aSpk = p2aSpk;
+  X.p2trFor = p2trFor;
+  X.bx1 = {
+    LAYOUT_V1: LAYOUT_V1, LAYOUT_V2: LAYOUT_V2, EPOCH_BASE_HEIGHT: EPOCH_BASE_HEIGHT,
+    feeRateForCode: feeRateForCode, codeForFeeRate: codeForFeeRate,
+    packBits: packBits, unpackBits: unpackBits, makePayload: makePayload,
+    payloadFields: payloadFields, expandTx: expandTx, armor: armor,
+    b64url: b64url, b64urlDecode: b64urlDecode, SIG_BYTES: SIG_BYTES
+  };
+  X.selfTest = selfTest;
+})();
+
+</script>
+
+<script id="bx-ui">
+/* ===========================================================================
+   BX-Vault demo UI. Everything shown is computed here; the numbers are the
+   same ones the Python prototype and Bitcoin Core produce.
+   =========================================================================== */
+(function () {
+  "use strict";
+  var X = BX;
+  var EXPECT = {
+ "sha256_abc": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+ "bip340_msg": "0000000000000000000000000000000000000000000000000000000000000000",
+ "bip340_sk": "0000000000000000000000000000000000000000000000000000000000000003",
+ "bip340_aux": "0000000000000000000000000000000000000000000000000000000000000000",
+ "bip340_sig": "e907831f80848d1069a5371b402410364bdf1c5f8307b0084c55f1ce2dca821525f66a4a85ea8b71e482a74f382d2ce5ebeee8fdb2172f477df4900d310536c0",
+ "note_address": "bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je",
+ "note_output_key": "3941d67f2e3a5516e9712aada0a0da971601ae0cab24a7ea449fe4f3b38f2f30",
+ "note_root": "6d2402a9a62d887c0b337ecb37998df27219a29f741bc9a04b1ba5041e5e2ea2",
+ "note_ctrl_cold": "c150929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0031984264c9148994affc229ff7b3d11ea0b88f010f2f46294fe9fecda3f35dd",
+ "deposit_txid": "1317ca9b0949b5332cf770b49777088904c27a4896f8118291a74027615d13a2",
+ "deposit_vsize": 210,
+ "cancel_txid": "782837a3af807c1fbce6ec41cbc03e860d9c61a3810b2cd523afcdbf825fc0d1",
+ "cancel_vsize": 137,
+ "cancel_sig": "448daa3fc4cf6a066c31495a84daf0b55f368da176371e4fc0dee278c4432320f713e2762caea3620755e97b449980de105b0f7e725c2c0f307e31edfface0b281",
+ "r1_txid": "3b288ef53f2b9515ac9c1ae76210c8ec3ad05fa6ff83d6b755f446172a7c5928",
+ "r3_txid": "3680f8f456fe64b73058664bad10f45041580b00533ee1c46fe1b788ea81f582",
+ "refresh_vsize": 150,
+ "voucher_vsize": 129,
+ "voucher_txid": "630104569f8fea137c7340401b6c1da4e159ae49b827332e2acf8a9fd5bcfe9b",
+ "sms_height": 980415,
+ "bx1_v2_payload": "84e87c14e4700000002329000000c350",
+ "bx1_v2_blob": "84e87c14e4700000002329000000c35075a4efc9352bcb98aeac0f015b7ffd92f0256d01c6a417c430fb4f6c62c110a879235f3c090317a13a2fdb54e80014b8efae212c083937854691500955597eff",
+ "bx1_v2_text": "bx1:hOh8FORwAAAAIykAAADDUHWk78k1K8uYrqwPAVt__ZLwJW0BxqQXxDD7T2xiwRCoeSNfPAkDF6E6L9tU6AAUuO-uISwIOTeFRpFQCVVZfv8"
+};
+
+  var $ = function (id) { return document.getElementById(id); };
+  function sats(n) { return Number(n).toLocaleString("en-US"); }
+  function btc(n) { return (n / 1e8).toFixed(8); }
+  function pct(v) { return v.toFixed(2) + "%"; }
+  function cut(h, n) { n = n || 16; return h.length > n ? h.slice(0, n) + "…" : h; }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  /* ---- the self test ---------------------------------------------------- */
+  (function () {
+    var r = X.selfTest(EXPECT), box = $("selftest");
+    box.className = "badge " + (r.passed === r.total ? "ok" : "bad");
+    box.textContent = "자체 검증 " + r.passed + "/" + r.total +
+      (r.passed === r.total ? " · 키·주소·txid·서명이 Python 프로토타입과 일치" : " · 불일치 있음");
+    if (r.passed !== r.total) {
+      r.cases.forEach(function (c) {
+        if (!c.ok) box.textContent += " | " + c.name + ": " + cut(c.got, 20) + " ≠ " + cut(c.want, 20);
+      });
+    }
+  })();
+
+  /* ---- shared state ----------------------------------------------------- */
+  var S = { delay: 144, bps: 100, noteSats: 10000000, stages: 3, spacing: 36, interval: 72,
+            tamper: null, story: null };
+  var H0 = 800000;
+
+  function money(v) { return sats(v) + " sats (" + btc(v) + " BTC)"; }
+
+  /* =======================================================================
+     ① deposit and the float
+     ======================================================================= */
+  function render1() {
+    S.delay = +$("i-delay").value;
+    S.bps = +$("i-bps").value;
+    var noteBtc = parseFloat($("i-note").value);
+    if (!isFinite(noteBtc) || noteBtc <= 0) noteBtc = 0.0001;
+    if (noteBtc > 10) noteBtc = 10;
+    S.noteSats = Math.max(100000, Math.round(noteBtc * 1e8));
+    $("i-bps-val").textContent = pct(S.bps / 100);
+    $("i-delay-val").textContent = S.delay + " 블록";
+    $("i-delay-hint").textContent = "≈ " + (S.delay * 10 / 60).toFixed(1) + "시간 (10분/블록)";
+    $("i-note-sats").textContent = sats(S.noteSats) + " sats";
+
+    var note = X.buildNote(S.delay);
+    var dep = X.buildDeposit(S.noteSats, S.bps, S.delay);
+    S.dep = dep;
+
+    /* the note */
+    var kv = $("note-kv");
+    clear(kv);
+    [["주소", note.address],
+     ["출력 키", X.hex(note.outputKey)],
+     ["내부 키", "NUMS (이산로그를 아무도 모른다)"],
+     ["머클 루트", X.hex(note.root)],
+     ["hot 리프", "CSV " + note.delay + " → hot 키"],
+     ["cold 리프", "즉시 → cold 키"]].forEach(function (row) {
+      kv.appendChild(el("dt", null, row[0]));
+      var dd = el("dd", null, row[1]);
+      kv.appendChild(dd);
+    });
+
+    var scripts = $("note-scripts");
+    clear(scripts);
+    scripts.appendChild(el("div", null, "leaf[0] hot   <" + note.delay + "> OP_CSV OP_DROP <hot> OP_CHECKSIG"));
+    scripts.appendChild(el("div", "dim", "  " + X.hex(note.sHot)));
+    scripts.appendChild(el("div", null, "leaf[1] cold  <cold> OP_CHECKSIG"));
+    scripts.appendChild(el("div", "dim", "  " + X.hex(note.sCold)));
+    scripts.appendChild(el("div", null, "leaf hash hot  " + X.hex(note.lHot)));
+    scripts.appendChild(el("div", null, "leaf hash cold " + X.hex(note.lCold)));
+    scripts.appendChild(el("div", "dim", "scriptPubKey  " + X.hex(note.spk)));
+
+    /* the deposit transaction */
+    var tbody = $("dep-body");
+    clear(tbody);
+    var lastOut = dep.tx.outs.length - 1;
+    dep.tx.outs.forEach(function (o, i) {
+      var tr = el("tr");
+      tr.appendChild(el("td", "mono", i + ":" + cut(X.hex(o.spk), 14)));
+      tr.appendChild(el("td", null, i === 0 ? "노트 (2-리프 P2TR)"
+        : (i === lastOut ? "P2A 앵커 (0 sat)" : "플로트 출력")));
+      tr.appendChild(el("td", "num", sats(o.value)));
+      tbody.appendChild(tr);
+    });
+    $("dep-summary").textContent =
+      "txid " + X.hex(dep.tx.txid().slice().reverse()) + " · " + dep.tx.vsize() + " vB · " +
+      "입력 " + sats(dep.fundValue) + " sats 중 " + sats(dep.noteValue) + " 이 노트, " +
+      sats(dep.floatTotal) + " 이 플로트, 나머지는 수수료";
+    $("dep-hex").textContent = X.hex(dep.tx.serialize(true));
+
+    /* the invariant */
+    var fc = $("float-check");
+    clear(fc);
+    var ok = dep.floatTotal <= dep.cap;
+    var t = el("div", ok ? "ok" : "bad",
+      (ok ? "통과" : "위반") + " — 플로트 " + sats(dep.floatTotal) + " sats ≤ 상한 " +
+      sats(dep.cap) + " sats (" + pct(S.bps / 100) + " of " +
+      sats(dep.noteValue) + ")");
+    fc.appendChild(t);
+    fc.appendChild(el("div", "dim",
+      "발행 " + dep.vouchers + " × " + sats(dep.voucherEach) + " sats. " +
+      (dep.vouchers === 0 ? "이 상한에서는 50,000 sats짜리 출력 하나도 들어가지 않는다."
+        : "출력 하나는 50,000 sats 고정이라 상한을 꽉 채우지 못할 수 있다.")));
+    fc.appendChild(el("div", "dim",
+      "합의 규칙은 금액을 비교하지 않는다. 이 상한은 지갑이 예치·지출 시점에 강제하는 것이고, " +
+      "지갑이 버그가 있으면 더 발행할 수 있다."));
+
+    clear($("leak-box"));
+  }
+
+  function overissue() {
+    var dep = S.dep, cap = dep.cap, issued = dep.floatTotal, extra = 50000;
+    var box = $("leak-box");
+    clear(box);
+    var line = el("div", "bad", "발행 시도: +" + sats(extra) + " sats → 합계 " +
+      sats(issued + extra) + " sats, 상한 " + sats(cap) + " sats");
+    box.appendChild(line);
+    if (issued + extra > cap) {
+      box.appendChild(el("div", "bad", "거부: PermissionError — 상한 초과 (fail closed)"));
+    } else {
+      box.appendChild(el("div", "warn", "이 경우는 상한 안이라 통과한다. 상한을 넘으려면 더 큰 금액으로 시도해 보라."));
+    }
+  }
+
+  function leak() {
+    var dep = S.dep, note = dep.note, box = $("leak-box");
+    clear(box);
+    var fee = 2000;
+    var tx = new X.Tx(2, 0);
+    tx.ins.push(X.txin(dep.tx.txid(), 0, note.delay));
+    tx.outs.push(X.txout(dep.noteValue - fee, X.p2trFor(X.k("thief"))));
+    var prev = [X.txout(dep.noteValue, note.spk)];
+    var msg = X.taprootSighash(tx, 0, prev, X.SIGHASH_ALL, 1, note.lHot);
+    var sig = X.cat(X.schnorrSign(msg, X.K.hot, null), new Uint8Array([X.SIGHASH_ALL]));
+    tx.ins[0].witness = [sig, note.sHot, note.ctrlHot];
+    var okSig = X.schnorrVerify(msg, X.xonly(X.K.hot), sig.slice(0, 64));
+
+    box.appendChild(el("div", okSig ? null : "bad",
+      "hot 키를 가진 사람은 지연 경로의 서명을 언제든 만들 수 있다. 서명 검증: " +
+      (okSig ? "유효" : "실패") + " (hot 키를 쥐고 있으니 당연하다). 그래도 멤풀은 이 트랜잭션을 받지 않는다."));
+    var table = el("table");
+    var thead = el("thead");
+    var htr = el("tr");
+    ["높이", "예치 후", "멤풀 허용", "BIP-68"].forEach(function (h) { htr.appendChild(el("th", h)); });
+    thead.appendChild(htr);
+    table.appendChild(thead);
+    var tb = el("tbody");
+    [0, 1, note.delay - 1, note.delay].forEach(function (d) {
+      var r = X.csvOk(tx, H0, H0 + d);
+      var tr = el("tr");
+      tr.appendChild(el("td", "num", sats(H0 + d)));
+      tr.appendChild(el("td", "num", "+" + d));
+      var allowed = el("td", r[0] ? "bad" : "ok", r[0] ? "허용" : "거부");
+      tr.appendChild(allowed);
+      tr.appendChild(el("td", "dim", r[1]));
+      tb.appendChild(tr);
+    });
+    table.appendChild(tb);
+    box.appendChild(table);
+    box.appendChild(el("div", "dim",
+      "지연 경로 지출 " + tx.vsize() + " vB. 여기서 잃는 것은 플로트 " + sats(dep.floatTotal) +
+      " sats 이고, 노트는 " + note.delay + " 블록 뒤에야 열린다. 그 사이 콜드 키의 취소가 이긴다."));
+  }
+
+  /* =======================================================================
+     ② the refresh chain
+     ======================================================================= */
+  function render2() {
+    S.stages = +$("i-stages").value;
+    S.spacing = +$("i-spacing").value;
+    S.interval = +$("i-interval").value;
+    $("i-stages-val").textContent = S.stages;
+    $("i-spacing-val").textContent = S.spacing + " 블록";
+    $("i-interval-val").textContent = S.interval + " 블록";
+    $("i-interval-hint").textContent = (S.interval * 10 / 60).toFixed(1) + "시간마다 갱신";
+
+    var dep = S.dep, note = dep.note;
+    var chain = X.buildChain(dep, S.stages, S.spacing);
+    S.chain = chain;
+    var per = Math.max(S.spacing, 1);
+    var lastThief = H0 + (S.stages - 1) * per;
+    var hotOpen = lastThief + note.delay;
+    var lastHonest = H0 + (S.stages - 1) * S.interval;
+    var horizon = S.stages * S.interval;
+    var span = Math.max(hotOpen, lastHonest + note.delay, H0 + note.delay) - H0 + 8;
+    function pos(h) { return ((h - H0) / span) * 100; }
+
+    var tl = $("timeline");
+    clear(tl);
+    function row(label, marks) {
+      var r = el("div", "tl-row");
+      r.appendChild(el("div", "tl-head", label));
+      var plot = el("div", "tl-plot");
+      marks.forEach(function (m) {
+        var d = el("div", "mark " + (m.cls || ""));
+        d.style.left = pos(m.h) + "%";
+        if (m.bar) { d.style.width = (pos(m.bar) - pos(m.h)) + "%"; d.style.height = "12px";
+                     d.style.top = "9px"; }
+        if (m.label) d.appendChild(el("i", null, m.label));
+        plot.appendChild(d);
+      });
+      r.appendChild(plot);
+      tl.appendChild(r);
+    }
+    row("정상 운영", [
+      { h: H0, cls: "", bar: lastHonest, label: "R1" },
+      { h: lastHonest, cls: "", label: "R" + S.stages },
+      { h: lastHonest + note.delay, cls: "hot", label: "hot 리프" }
+    ]);
+    row("체인 탈취", [
+      { h: H0 + per, cls: "", bar: lastThief, label: "R1+1" },
+      { h: lastThief, cls: "", label: "R" + S.stages },
+      { h: hotOpen, cls: "hot", label: "hot 지출 가능" }
+    ]);
+    row("타워", [
+      { h: H0 + per + 1, cls: "ok", label: "C1 착지 (+" + (per + 1) + ")" },
+      { h: H0 + note.delay, cls: "dim", label: "지연 경계" }
+    ]);
+    var axis = el("div", "axis");
+    [0, Math.round(span / 2), span].forEach(function (d) {
+      var sp = el("span", null, "+" + d);
+      sp.style.left = pos(H0 + d) + "%";
+      axis.appendChild(sp);
+    });
+    tl.appendChild(axis);
+    tl.appendChild(el("div", "dim", "가로축: 예치 확인 높이 hc = " + sats(H0) + " 기준 블록 수. " +
+      "D = " + note.delay + " 블록."));
+
+    var v = $("chain-verdict");
+    clear(v);
+    var safe = hotOpen - H0 >= horizon;
+    v.appendChild(el("div", safe ? "ok" : "bad",
+      (safe ? "안전" : "위험") + " — 탈취자가 hot 리프를 여는 데 " + (hotOpen - H0) +
+      " 블록 (" + ((hotOpen - H0) / 144).toFixed(1) + "일), 체인이 덮는 기간은 " + horizon +
+      " 블록 (" + (horizon / 144).toFixed(1) + "일)"));
+    v.appendChild(el("div", "dim",
+      safe ? "체인을 다 태워도 팔린 기간 안에서는 열리지 않는다. 권장 설정은 간격 = 갱신 주기."
+           : "체인이 덮는 기간보다 먼저 열린다. 간격을 갱신 주기(" + S.interval +
+             "블록)로 올리면 " + ((S.stages - 1) * S.interval + note.delay) + " 블록이 된다."));
+
+    /* the stage table */
+    var tb = $("chain-rows");
+    clear(tb);
+    chain.forEach(function (st) {
+      var tr = el("tr");
+      tr.appendChild(el("td", null, "R" + st.stage));
+      tr.appendChild(el("td", "mono", cut(X.hex(st.tx.txid().slice().reverse()), 18)));
+      tr.appendChild(el("td", "num", sats(st.valueOut)));
+      tr.appendChild(el("td", "num", st.tx.vsize()));
+      tr.appendChild(el("td", "num", "0x" + st.tx.ins[0].sequence.toString(16)));
+      var c = buildStageCancel(st, note);
+      tr.appendChild(el("td", "num", c.vsize()));
+      tb.appendChild(tr);
+    });
+
+    /* the phone's package */
+    var phone = { txid: X.sha256(X.utf8("phone-fee-coin")), vout: 0, value: 100000,
+                  spk: X.p2trFor(X.K.fee0) };
+    var probe = X.buildChild(chain[0], phone, 0);
+    var pkgVb = chain[0].tx.vsize() + probe.tx.vsize();
+    var fee = pkgVb;                                   // 1 sat/vB for the package
+    var child = X.buildChild(chain[0], phone, fee);
+    $("chain-cost").textContent =
+      "갱신 한 번 = [R1, child] 1P1C 패키지: " + chain[0].tx.vsize() + " + " +
+      child.tx.vsize() + " = " + pkgVb + " vB, 1 sat/vB에서 " + sats(fee) + " sats. " +
+      "앵커는 0 sat이라 노트에서 값이 빠지지 않는다 (앵커 " +
+      (chain[0].tx.outs[1].value) + " sat). child 는 앵커와 휴대폰 UTXO 를 쓰고 잔돈은 휴대폰으로.";
+
+    $("chain-story").innerHTML = "";
+  }
+
+  function buildStageCancel(st, note) {
+    var tx = new X.Tx(3, 0);
+    tx.ins.push(X.txin(st.tx.txid(), 0, 0xffffffff));
+    tx.outs.push(X.txout(st.valueOut - 500, X.p2trFor(X.K.cold)));
+    var prev = [X.txout(st.valueOut, note.spk)];
+    var ht = X.SIGHASH_ANYONECANPAY | X.SIGHASH_ALL;
+    var msg = X.taprootSighash(tx, 0, prev, ht, 1, note.lCold);
+    var sig = X.cat(X.schnorrSign(msg, X.K.cold, null), new Uint8Array([ht]));
+    tx.ins[0].witness = [sig, note.sCold, note.ctrlCold];
+    return tx;
+  }
+
+  function thief() {
+    var dep = S.dep, note = dep.note, box = $("chain-story");
+    clear(box);
+    var per = Math.max(S.spacing, 1);
+    var hotOpen = (S.stages - 1) * per + note.delay;
+    var horizon = S.stages * S.interval;
+    box.appendChild(el("div", null,
+      "탈취자는 R1을 hc+1에, 그다음 단계를 각각 " + per + " 블록 뒤에 민다. " +
+      "마지막 단계가 hc+" + ((S.stages - 1) * per) + "에 들어가고, 거기서 " + note.delay +
+      " 블록을 더 기다리면 hc+" + hotOpen + "에 hot 리프가 열린다."));
+    box.appendChild(el("div", hotOpen >= horizon ? "ok" : "bad",
+      hotOpen + " vs " + horizon + " 블록: " + (hotOpen >= horizon
+        ? "체인을 전부 태워도 팔린 기간이 끝나기 전에는 열 수 없다. 간격이 이걸 만든다."
+        : "체인을 다 태우면 팔린 기간보다 먼저 열린다. 체인 길이만으로는 방어가 안 된다.")));
+    box.appendChild(el("div", "dim",
+      "간격이 0이면 같은 계산이 " + ((S.stages - 1) + note.delay) + " 블록이다. 단계 하나가 1블록이니 " +
+      "체인은 사실상 아무것도 막지 못한다."));
+    box.appendChild(el("div", "dim",
+      "남은 방어는 감지다. 사전서명 단계는 지출 일정이므로, 그 일정보다 이른 단계는 설명이 하나뿐이다."));
+  }
+
+  function tower() {
+    var dep = S.dep, note = dep.note, box = $("chain-story");
+    clear(box);
+    var per = Math.max(S.spacing, 1);
+    box.appendChild(el("div", null,
+      "타워는 다음 갱신이 hc+" + S.interval + "에 올 것으로 안다. 그보다 이른 단계가 보이면 " +
+      "현재 단계의 사전서명 취소 C1을 즉시 방송한다. C1은 ANYONECANPAY|ALL이라 수수료 입력만 " +
+      "붙이면 되고, 새 서명은 필요 없다."));
+    box.appendChild(el("div", "ok",
+      "타워가 hc+1에 R1을 보고 hc+" + (per + 1) + "에 취소를 넣으면, 탈취자의 지연 경로는 아직 " +
+      (note.delay - per - 1) + " 블록 남아 있다. 콜드 경로는 지연이 없으므로 이긴다."));
+    box.appendChild(el("div", "dim",
+      "대가: 체인을 가진 쪽은 체인을 살려 두어 정상 지출을 막을 수 있다. 도난이 아니라 생존성 거부다. " +
+      "휴대폰만 들고 있으면 거부권은 없지만 체인은 휴대폰과 함께 죽는다."));
+  }
+
+  /* =======================================================================
+     ③ bx1
+     ======================================================================= */
+  function render3() {
+    var rawAmt = parseFloat($("i-amt").value);
+    if (!isFinite(rawAmt)) rawAmt = 50000;
+    var amount = Math.max(1000, Math.min(1999699, Math.round(rawAmt)));
+    var rate = +$("i-rate").value;
+    var rawRec = parseFloat($("i-rec").value);
+    if (!isFinite(rawRec)) rawRec = 9001;
+    var rec = Math.max(1, Math.round(rawRec));
+    var funding = 2000000, height = 980415, pos = 1337, vout = 0;
+    $("i-rate-val").textContent = rate + " sat/vB";
+    $("i-rate-hint").textContent = "6비트 코드 " + X.bx1.codeForFeeRate(rate) +
+      " → " + X.bx1.feeRateForCode(X.bx1.codeForFeeRate(rate)) + " sat/vB";
+    $("i-amt-hint").textContent = "코인 " + sats(funding) + " sats 중";
+
+    var senderSk = X.sha256(X.utf8("smscodec/demo/sender"));
+    var fundingSpk = X.p2trFor(senderSk);
+    var recSpk = X.p2trFor(X.sha256(X.utf8("smscodec/demo/recipient")));
+    var dir = {
+      prevout: function (h, p, v) {
+        if (h !== height || p !== pos || v !== vout) throw new Error("unknown outpoint");
+        return { txid: X.sha256d(X.utf8("demo funding tx")), value: funding, spk: fundingSpk };
+      },
+      scriptFor: function (r) {
+        if (r !== rec) throw new Error("unknown recipient id");
+        return recSpk;
+      }
+    };
+    var payload = X.bx1.makePayload({ height: height, pos: pos, vout: vout, recipient: rec,
+                                  amount: amount, feeRate: rate });
+    var fields = X.bx1.payloadFields(payload);
+
+    /* the bit strip */
+    var total = 0, strip = $("bx-strip"), legend = $("bx-legend");
+    clear(strip); clear(legend);
+    fields.forEach(function (f, i) {
+      total += f[1];
+      var b = el("b");
+      b.style.width = (f[1] / 128 * 100) + "%";
+      b.style.background = "var(--c" + i + ")";
+      b.title = f[0] + " (" + f[1] + " bits)";
+      strip.appendChild(b);
+      var lg = el("span");
+      var sw = el("i");
+      sw.style.background = "var(--c" + i + ")";
+      lg.appendChild(sw);
+      lg.appendChild(document.createTextNode(f[0] + " " + f[1]));
+      legend.appendChild(lg);
+    });
+
+    var tb = $("bx-fields");
+    clear(tb);
+    var used = 0;
+    fields.forEach(function (f, i) {
+      used += f[1];
+      var tr = el("tr");
+      var td = el("td");
+      var sw = el("i");
+      sw.style.cssText = "display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;background:var(--c" + i + ")";
+      td.appendChild(sw);
+      td.appendChild(document.createTextNode(f[0]));
+      tr.appendChild(td);
+      tr.appendChild(el("td", "num", String(f[1])));
+      tr.appendChild(el("td", "num", String(f[2])));
+      tb.appendChild(tr);
+    });
+    var sum = el("tr");
+    sum.appendChild(el("td", "dim", "합계"));
+    sum.appendChild(el("td", "num", String(used)));
+    sum.appendChild(el("td", "num", "16 B = 128 비트"));
+    tb.appendChild(sum);
+
+    /* the blob */
+    var payloadBytes = X.bx1.packBits(fields);
+    var ex = X.bx1.expandTx(payload, dir);
+    var msg = X.taprootSighash(ex.tx, 0, [ex.prevout], X.SIGHASH_DEFAULT, 0, null);
+    var sig = X.schnorrSign(msg, X.taprootTweakSeckey(senderSk, null), null);
+    var blob = X.cat(payloadBytes, sig);
+    var text = X.bx1.armor(blob);
+
+    $("bx-payload").textContent = X.hex(payloadBytes);
+    $("bx-text").textContent = text;
+    $("bx-chars").textContent = text.length + " 글자 (한 통 160자 한도, GSM 03.38 기본 문자만 사용)";
+    $("bx-sig").textContent = X.hex(sig);
+
+    /* the expanded transaction and the check */
+    var outputs = ex.tx.outs.map(function (o) { return sats(o.value); }).join(" + ");
+    var feeSats = funding - ex.tx.outs.reduce(function (a, o) { return a + o.value; }, 0);
+    $("bx-txhex").textContent = X.hex(ex.tx.serialize(true));
+
+    var box = $("bx-verify");
+    clear(box);
+    var bad = S.tamper;
+    var shown = blob, why = "";
+    if (bad === "amt") {
+      var p2 = X.bx1.makePayload({ height: height, pos: pos, vout: vout, recipient: rec,
+                               amount: amount + 1, feeRate: rate });
+      var ex2 = X.bx1.expandTx(p2, dir);
+      var m2 = X.taprootSighash(ex2.tx, 0, [ex2.prevout], X.SIGHASH_DEFAULT, 0, null);
+      var ok2 = X.schnorrVerify(m2, fundingSpk.slice(2), sig);
+      box.appendChild(el("div", ok2 ? "bad" : "ok",
+        "금액을 1사토시 올린 blob: 서명 검증 " + (ok2 ? "통과 (!!)" : "실패") +
+        " — 서명이 금액을 덮고 있으므로 중계자는 1사토시도 바꿀 수 없다."));
+    } else if (bad === "sig") {
+      var b2 = new Uint8Array(blob);
+      b2[16] ^= 0x01;
+      var ok3 = X.schnorrVerify(msg, fundingSpk.slice(2), b2.slice(16));
+      box.appendChild(el("div", ok3 ? "bad" : "ok",
+        "서명 첫 바이트의 한 비트를 뒤집었다: 검증 " + (ok3 ? "통과 (!!)" : "실패") +
+        " — 80바이트 어디를 건드려도 결제가 성립하지 않는다."));
+    }
+    var verified = X.schnorrVerify(msg, fundingSpk.slice(2), sig);
+    box.appendChild(el("div", verified ? "ok" : "bad",
+      "원본 검증: " + (verified ? "통과" : "실패") + " · 펼친 트랜잭션 " + ex.tx.vsize() +
+      " vB · 출력 " + outputs + " · 수수료 " + sats(feeSats) + " sats (" +
+      (feeSats / ex.tx.vsize()).toFixed(2) + " sat/vB)"));
+    if (payload.version === 1) {
+      box.appendChild(el("div", "warn", "버전 1은 거스름돈 출력이 없어 코인 전액을 지불해야 한다."));
+    }
+  }
+
+  /* ---- wiring ----------------------------------------------------------- */
+  ["i-note", "i-bps", "i-delay"].forEach(function (id) {
+    $(id).addEventListener("input", function () { render1(); render2(); });
+  });
+  ["i-stages", "i-spacing", "i-interval"].forEach(function (id) {
+    $(id).addEventListener("input", render2);
+  });
+  ["i-amt", "i-rate", "i-rec"].forEach(function (id) {
+    $(id).addEventListener("input", function () { S.tamper = null; render3(); });
+  });
+  $("btn-overissue").addEventListener("click", overissue);
+  $("btn-leak").addEventListener("click", leak);
+  $("btn-thief").addEventListener("click", thief);
+  $("btn-tower").addEventListener("click", tower);
+  $("btn-reset2").addEventListener("click", function () { $("chain-story").innerHTML = ""; });
+  $("btn-tamper-amt").addEventListener("click", function () { S.tamper = "amt"; render3(); });
+  $("btn-tamper-sig").addEventListener("click", function () { S.tamper = "sig"; render3(); });
+  $("btn-reset3").addEventListener("click", function () { S.tamper = null; render3(); });
+
+  render1();
+  render2();
+  render3();
+})();
+
+</script>
+</body>
+</html>

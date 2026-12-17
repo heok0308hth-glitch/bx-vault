@@ -18,6 +18,9 @@ sys.path.insert(0, HERE)
 
 import test_codec       # noqa: E402
 import test_vault       # noqa: E402
+import test_conformance  # noqa: E402
+import test_refresh      # noqa: E402
+import test_psbt         # noqa: E402
 
 
 def run_script(name: str, args: list[str] | None = None) -> tuple[int, str]:
@@ -35,7 +38,7 @@ def main() -> int:
     total_passed = total_failed = 0
     failures = []
 
-    for module in (test_codec, test_vault):
+    for module in (test_codec, test_vault, test_refresh, test_psbt):
         print("=" * 78)
         print(module.__name__.replace("test_", "tests/test_") + ".py")
         print("=" * 78)
@@ -55,10 +58,19 @@ def main() -> int:
         total_failed += 1
         failures.append("test_vectors.py")
 
+    print("=" * 78)
+    print("consensus edge cases (verifier vs BIP-341/342)")
+    print("=" * 78)
+    code, last = run_script("tests/test_conformance.py")
+    print("  %s" % last)
+    if code != 0:
+        total_failed += 1
+        failures.append("tests/test_conformance.py")
+
     print("\n" + "=" * 78)
     print("scenario runners")
     print("=" * 78)
-    for script in ("vault_proto.py", "smscodec.py"):
+    for script in ("vault_proto.py", "psbt_export.py", "smscodec.py"):
         code, last = run_script(script)
         status = "ok" if code == 0 else "FAILED"
         print("  %-16s %s  %s" % (script, status, last[:60]))

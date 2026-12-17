@@ -1,0 +1,152 @@
+{
+ "chain": "signet",
+ "hrp": "tb",
+ "tests": [
+  {
+   "name": "S1 the note address is Signet `tb1p`, and its script is the note script",
+   "ok": true,
+   "detail": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk -> hrp=tb witver=1 program=3941d67f2e3a5516... spk=51203941d67f2e3a... (mainnet string would be bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je)"
+  },
+  {
+   "name": "S3 the deposit signature verifies (user key path, SIGHASH_ALL)",
+   "ok": true,
+   "detail": "254 vB, fee 500 sat (1.97 sat/vB), note vout 0 = 100,000 sat, float 500 x2 = 1000 sat (1.00% of the note), P2A vout 3 = 240 sat, phone change vout 4 = 18260 sat"
+  },
+  {
+   "name": "S3b the deposit is v3 (TRUC) with exactly one P2A anchor and no other dust",
+   "ok": true,
+   "detail": "version=3 outputs=5 values=[100000, 500, 500, 240, 18260]"
+  },
+  {
+   "name": "S5 the cancel verifies on the cold leaf with ANYONECANPAY|ALL (0x81)",
+   "ok": true,
+   "detail": "137 vB, hash_type=0x81, 1 input / 1 output, pays 99,500 sat to tb1p5eyecmu3t604u22lveradx72pkl7n3sv0taza3zne5nv32448cqstfe7l7"
+  },
+  {
+   "name": "S5b a tower can attach its own fee input and the cold signature still verifies",
+   "ok": true,
+   "detail": "195 vB with the tower input vs 137 vB without, signature bytes identical=True"
+  },
+  {
+   "name": "S5c the same cancel signed SIGHASH_ALL stops verifying when the tower adds an input",
+   "ok": true,
+   "detail": "both signatures are valid Schnorr signatures; the sighash flag decides whether the tower's fee input invalidates them: ALL -> the script fails (NULLFAIL), ANYONECANPAY|ALL -> still valid"
+  },
+  {
+   "name": "S6 R1 verifies on the cold leaf: v3, fee 0, 0-sat P2A, nSequence = spacing",
+   "ok": true,
+   "detail": "150 vB, fee 0, note 100,000 sat in and out, P2A 0 sat, nSequence=72 (BIP-68; no OP_CSV in the note script)"
+  },
+  {
+   "name": "S6b R1's txid is fixed before the deposit it spends reaches any mempool",
+   "ok": true,
+   "detail": "R1 c2135eb5b4cd6ae6e354afadce49c35e50750203ddf6c5b683f368cb75319266 spends 0a3f29f1387358e85b1427d1ec5d0c4fc7c64b0847384d230e9763cc4e3adcc5:0, so the cold key can sign the whole chain at deposit time and go offline"
+  },
+  {
+   "name": "S6c the anchor child is v3, under the 1,000-vB TRUC child limit, and signs its own input",
+   "ok": true,
+   "detail": "153 vB, package 303 vB at 1.00 sat/vB (child pays 303 sat), P2A input witness is empty on purpose"
+  },
+  {
+   "name": "S7 C1 cancels stage 1's note output and verifies, ANYONECANPAY|ALL",
+   "ok": true,
+   "detail": "137 vB, spends R1 c2135eb5b4cd6ae6e354afadce49c35e50750203ddf6c5b683f368cb75319266:0, pays 99,500 sat - a cancel per stage, because each stage is a new outpoint"
+  },
+  {
+   "name": "S8 the delayed-hot spend carries a valid signature and is still not final",
+   "ok": true,
+   "detail": "138 vB, signature verifies=True, at hc+1 elapsed 1 vs required 144 -> refused, at hc+144 elapsed 144 vs required 144 -> final"
+  },
+  {
+   "name": "P1 the public signet index answers with a chain height and feerates",
+   "ok": true,
+   "detail": "tip=335583 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}"
+  },
+  {
+   "name": "P2 the public index resolves the deposit address",
+   "ok": true,
+   "detail": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk: funded 0 sat over 0 tx, unspent 0 sat"
+  },
+  {
+   "name": "P3 the public faucet pages answer (read only - no form is touched)",
+   "ok": true,
+   "detail": "mempool.space/signet/faucet: http 200 asks=-; signetfaucet.com: http 0 asks=-; alt.signetfaucet.com: http 200 asks=address"
+  }
+ ],
+ "sizes": {
+  "deposit": 254,
+  "cancel": 137,
+  "cancel_with_tower_input": 195,
+  "refresh_r1": 150,
+  "anchor_child": 153,
+  "package": 303,
+  "stage_cancel": 137,
+  "delayed_hot": 138
+ },
+ "network": {
+  "public_tip": 335583,
+  "public_fees": {
+   "fastestFee": 1,
+   "halfHourFee": 1,
+   "hourFee": 1,
+   "economyFee": 1,
+   "minimumFee": 1
+  },
+  "faucets": {
+   "https://mempool.space/signet/faucet": {
+    "http": 200,
+    "bytes": 3115,
+    "asks": []
+   },
+   "https://signetfaucet.com/": {
+    "http": 0,
+    "bytes": 28,
+    "asks": []
+   },
+   "https://alt.signetfaucet.com/": {
+    "http": 200,
+    "bytes": 9976,
+    "asks": [
+     "address"
+    ]
+   }
+  }
+ },
+ "flow": {
+  "note_value": 100000,
+  "funding": {
+   "txid": "5a76d477d1eeb85732a997b5a36552afe97bc217ad516f9b28cb4a4b5d641d26",
+   "vout": 0,
+   "value": 120000,
+   "spk": "5120b04b2065d81674bf3e351966c108a3524864a67736890e4a5c9f2a8fd0e7dbbb",
+   "placeholder": true
+  },
+  "funding_source": "placeholder",
+  "float_sat": 1000,
+  "deposit_anchor_sat": 240,
+  "refresh_anchor_sat": 0,
+  "spacing": 72,
+  "fee_sat": 500,
+  "package_fee_sat": 303
+ },
+ "ids": {
+  "note_address": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk",
+  "note_scriptpubkey": "51203941d67f2e3a5516e9712aada0a0da971601ae0cab24a7ea449fe4f3b38f2f30",
+  "deposit_txid": "0a3f29f1387358e85b1427d1ec5d0c4fc7c64b0847384d230e9763cc4e3adcc5",
+  "cancel_txid": "7d56724bd9cf8654f058ac4432e4f4fa0a9afe724287aad7446ec2750044efc8",
+  "r1_txid": "c2135eb5b4cd6ae6e354afadce49c35e50750203ddf6c5b683f368cb75319266",
+  "c1_txid": "f1c0243fc73bbb20b572ec85dbdcc6c4d5e0fec5fc16317d2f864cc4dc526f13",
+  "child_txid": "93733940432482f5a7b68e8cec1cd56a4922c6a4f3888a4db4201d34fea726b4",
+  "keys": {
+   "cold": "da447b4ccafbc475790e12feff53d68a3005618b97082ddcab82873e97382afd",
+   "hot": "9bb8dd1b08f57dcc095bdff00455cdb9203f8e3113159acafb36d9bd943e7f4b",
+   "phone": "85cb7fcf051e8ee29c2e59aa6ce163bf27f29064d0c1ccf6a87b60ce43f456d4",
+   "user": "0b984a1ff1b76b0c54499e87ebdaecb80669914276d96ac637046c10f6fe509a",
+   "internal_key": "50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0",
+   "note_address_tb": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk",
+   "note_address_bc": "bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je"
+  }
+ },
+ "passed": 14,
+ "total": 14
+}

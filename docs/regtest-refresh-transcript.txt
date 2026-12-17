@@ -1,0 +1,31 @@
+========================================================================================
+Bitcoin Core /Satoshi:32.1.0/ / pre-signed refresh chain
+========================================================================================
+  OK Y0 whole chain signed against a deposit txid that is not yet on chain
+      cold signatures at deposit=6 (3 refreshes + 3 cancels), deposit txid 3d5c7ca56814cdaa..., R1 txid 3afb438668f6842b...
+  OK Y0b deposit confirmed, the pre-signed prevout exists
+      height 849, note 1,000,000 sat, spk=51203941d67f2e3a5516...
+  OK Y1 [R1 + P2A CPFP child] accepted as a 1P1C package with no cold signature
+      package_msg=success err=None | child 153 vB pays 303 sat, package 303 vB = 1.00 sat/vB | cold signatures during push=0
+  OK Y1b R1 mined under the txid the cold key signed, note script unchanged
+      txid 3afb438668f6842b10425adc760f483b81ceaf2d5f2a3192c8d0947795c9ad1e conf=1 note=1,000,000 sat (was 1,000,000), anchor spk=51024e73
+  OK Y2 R2 (spends R1's output) accepted and mined, still the same note script
+      package_msg=success err=None | R2 f6ae9983aa586c4d93e8... conf=1 note=1,000,000 sat, input spends R1=3afb438668f6842b...
+  OK Y3 after the refresh the hot key's delayed spend is rejected again (delay reset)
+      tip=1063 (= R2 height 921 + 142), deposit was 214 blocks ago, reason=non-BIP68-final
+  OK Y3b and it is accepted once R2 itself is 144 blocks old (mempool uses tip+1)
+      tip=1064 = R2+143, allowed=True
+  OK Y4 the pre-signed cancel for the current stage is accepted with no new cold signature
+      C2 39e70ae1873776fbcdac... 137 vB fee 500 sat, allowed=True, cold signatures since the first deposit=0
+  OK Y5 package RBF: a pre-signed 0-fee refresh displaces the thief's v2 spend, already in the mempool
+      1 sat/vB (fee 303) -> package RBF failed: insufficient anti-DoS fees, rejecting replacement a908a85fb6fefb718af2bce5352cdaaff8df513fa4ca710169dc45de5eafafb0, less fees than conflicting txs; 0.00000303 < 0.00002; 2 sat/vB (fee 606) -> package RBF failed: insufficient anti-DoS fees, rejecting replacement 99b9b73df12227fda1eca4e7ac78b2a6787b6a7258f9f4737ef5689ac15c0b75, less fees than conflicting txs; 0.00000606 < 0.00002; 5 sat/vB (fee 1515) -> package RBF failed: insufficient anti-DoS fees, rejecting replacement a461cb102396530aea7c7fc794b3072b2ebaa2f68b0427dccd1fa329e6cbc70f, less fees than conflicting txs; 0.00001515 < 0.00002; 10 sat/vB (fee 3030) -> package RBF failed: insufficient feerate: does not improve feerate diagram; 20 sat/vB (fee 6060) -> success | no pinning child on the thief's side; with one, X3 measured 88,127 sat of cancellation
+  OK Y6 refresh at the last block where the thief is still locked out: no race to lose
+      tip=1556 = deposit+142: thief False (non-BIP68-final), refresh package success at 1.0 sat/vB
+  OK Y6b the refresh confirms and the thief's transaction is dead for good
+      R1 140de3076bf291b3eb20... conf=1, thief now False (missing-inputs)
+  OK Y7 one block late: the 1 sat/vB refresh is relayed, but the thief can replace it (measured)
+      tip=1803; refresh package ok, thief's 2,000 sat / 14.5 sat/vB against the package's 1 sat/vB -> True (-). Whoever confirms first wins, so the deadline is one block sharp.
+  OK Y8 R2 cannot be pushed while R1 is unconfirmed (R1 already has its anchor child)
+      [R1+child]=success; then [R2+child] -> transaction failed | TRUC-violation, tx 478fdba07fcae2d8ec2dbd09b180d6b82097b5564d1c5e4b2fcc6f55cb89e714 (wtxid=486e1d66ef4e794c1440c809ee4baa26851ccd71922c6fefa0e7d925b1311349) would exceed descendant count limit
+
+=== regtest refresh chain: 13/13 ===  cold signatures: 6 at deposit 1 + 5 at the two later deposits, 0 at refresh

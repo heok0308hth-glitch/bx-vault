@@ -69,12 +69,18 @@ def record(name, ok, detail):
 
 
 def coinbase_outpoint(height: int):
+    """The paying output of a block's coinbase.
+
+    Not simply vout 0: Core appends the witness commitment as a second output
+    and the order of the two is not something to rely on, so take the largest
+    non-nulldata output and keep its index."""
     blk = rpc("getblock", rpc("getblockhash", height), 2)
     cb = blk["tx"][0]
-    v = cb["vout"][0]
+    outs = [o for o in cb["vout"] if o["scriptPubKey"]["type"] != "nulldata"]
+    v = max(outs, key=lambda o: float(o["value"]))
     return {
         "txid": cb["txid"],
-        "vout": 0,
+        "vout": v["n"],
         "value": int(round(v["value"] * 1e8)),
         "spk": bytes.fromhex(v["scriptPubKey"]["hex"]),
         "height": height,
@@ -130,6 +136,70 @@ def main():
         f"height {H0}, block1 coinbase {cb1['txid'][:16]}...:{cb1['vout']} {cb1['value']:,} sats, spk matches the note",
     )
 
+    # ---------------- T0b: the deposit itself, through the mempool ----------------
+    # The earlier rounds funded the note by mining straight to its address, so
+    # the deposit transaction never faced the node's policy. Review v3, defect 3:
+    # a deposit that pays a fee but carries a 0-sat P2A output is ephemeral dust
+    # only in a fee-free transaction, so Core's default policy (acceptnonstdtxn=0)
+    # refuses it. This time the deposit is broadcast for real.
+    USER_BCRT = B.encode_bech32m("bcrt", 1, B.taproot_tweak(V.KEYS.pk(V.KEYS.user), None)[0])
+    user_spk = p2tr_for(V.KEYS.user)
+    rpc("generatetoaddress", 1, USER_BCRT)
+    h_user = rpc("getblockcount")
+    rpc("generatetoaddress", 100, NOTE_BCRT)          # a coinbase needs 100 confirmations to be spent
+    cb_user = coinbase_outpoint(h_user)
+    dep = V.build_deposit()
+    # note + float + 20,000 paid as fee, of which the 240-sat anchor is one output
+    fund_value = sum(o.value for o in dep["tx"].outputs) + 20_000 - V.DEPOSIT_ANCHOR_SAT
+    funding = B.Tx(version=2, locktime=0,
+                   inputs=[B.TxIn(bytes.fromhex(cb_user["txid"])[::-1], 0, b"", 0xFFFFFFFF)],
+                   outputs=[B.TxOut(fund_value, user_spk), B.TxOut(fund_value, user_spk),
+                            B.TxOut(cb_user["value"] - 2 * fund_value - 2_000, user_spk)])
+    funding.inputs[0].witness = [V.sign_keypath(funding, 0, [B.TxOut(cb_user["value"], cb_user["spk"])],
+                                                V.KEYS.user)]
+    rpc("sendrawtransaction", funding.serialize().hex())
+    rpc("generatetoaddress", 1, USER_BCRT)
+    fund_prevs = [B.TxOut(fund_value, user_spk)]
+
+    def deposit_tx(anchor_sat, vout=0):
+        outs = [B.TxOut(o.value, o.script_pubkey) for o in dep["tx"].outputs]
+        outs[-1] = B.TxOut(anchor_sat, B.p2a_spk())
+        tx = V.spend_one(funding, vout, outs, sequence=0xFFFFFFFF, version=3)
+        tx.inputs[0].witness = [V.sign_keypath(tx, 0, fund_prevs, V.KEYS.user)]
+        return tx
+
+    real_dep = deposit_tx(V.DEPOSIT_ANCHOR_SAT)
+    v_dep = testaccept(real_dep)
+    dep_fee = fund_value - sum(o.value for o in real_dep.outputs)
+    record(
+        "T0b deposit with a 240-sat P2A anchor is standard (deposit really broadcast)",
+        v_dep.get("allowed") is True and dep_fee == 19_760
+        and real_dep.outputs[-1].value == 240
+        and B.verify_p2tr(real_dep, 0, fund_prevs),
+        f"allowed={v_dep.get('allowed')}, vsize={v_dep.get('vsize')}, fee={dep_fee:,} sats, "
+        f"anchor={real_dep.outputs[-1].value} sat, reason={v_dep.get('reject-reason','-')}",
+    )
+    sent_dep = rpc("sendrawtransaction", real_dep.serialize().hex())
+    rpc("generatetoaddress", 1, USER_BCRT)
+    g = rpc("getrawtransaction", sent_dep, True)
+    record(
+        "T0c the deposit confirms and its output 0 pays the note script",
+        g["confirmations"] >= 1 and g["vout"][0]["scriptPubKey"]["hex"] == V.NOTE.spk.hex()
+        and int(round(g["vout"][-1]["value"] * 1e8)) == 240,
+        f"txid {sent_dep} / confirmations={g['confirmations']} / vsize={g['vsize']} / "
+        f"{len(g['vout'])} outputs, last {int(round(g['vout'][-1]['value'] * 1e8))} sat",
+    )
+    # The other half of the argument: the same deposit with the old 0-sat anchor.
+    zero_dep = deposit_tx(0, vout=1)          # its own funding output, so the reason is dust
+    v_zero = testaccept(zero_dep)
+    reason_zero = str(v_zero.get("reject-reason", ""))
+    record(
+        "T0d the v4 deposit (0-sat P2A, pays a fee) is refused as dust",
+        v_zero.get("allowed") is False and ("dust" in reason_zero.lower()
+                                            or "txn-mempool-policy" in reason_zero),
+        f"allowed={v_zero.get('allowed')}, vsize={v_zero.get('vsize')}, reason={reason_zero[:180]}",
+    )
+
     # ---------------- T1: pre-signed cancel ----------------
     cancel = build(cb1, p2tr_for(V.KEYS.cold), [], fee=2_000, version=3)
     prevs = sign_note_leaf(cancel, 1, V.KEYS.cold, cb1)
@@ -148,9 +218,34 @@ def main():
         g = rpc("getrawtransaction", txid, True)
         record("T1b cancel confirmed on chain", g["confirmations"] >= 1, f"txid {txid} / confirmations={g['confirmations']} / vsize={g['vsize']}")
 
+    # ---------------- T1c: the cancel of the real deposit ----------------
+    # C0 as the prototype builds it: spends the deposit's note output, cold leaf,
+    # ANYONECANPAY|ALL. This is the chain the page demonstrates, end to end.
+    dep_view = {"tx": real_dep, "note": V.NOTE, "note_value": V.NOTE_VALUE}
+    c0 = V.build_cancel(dep_view, fee_sats=2_000)
+    c0_prevs = [B.TxOut(V.NOTE_VALUE, V.NOTE.spk)]
+    v_c0 = testaccept(c0)
+    ok_c0 = v_c0.get("allowed") is True and B.verify_p2tr(c0, 0, c0_prevs)
+    record(
+        "T1c C0 (the deposit's own cancel) accepted by the node",
+        ok_c0,
+        f"spends {c0.txid()[:0]}{sent_dep}:0, self-verify={B.verify_p2tr(c0, 0, c0_prevs)}, "
+        f"allowed={v_c0.get('allowed')}, vsize={v_c0.get('vsize')}, reason={v_c0.get('reject-reason','-')}",
+    )
+    if ok_c0:
+        c0_txid = rpc("sendrawtransaction", c0.serialize().hex())
+        rpc("generatetoaddress", 1, USER_BCRT)
+        gc = rpc("getrawtransaction", c0_txid, True)
+        record("T1d C0 confirmed - the funds are back with the cold key",
+               gc["confirmations"] >= 1 and gc["vout"][0]["scriptPubKey"]["hex"] == p2tr_for(V.KEYS.cold).hex(),
+               f"txid {c0_txid} / confirmations={gc['confirmations']} / vsize={gc['vsize']}")
+
     # ---------------- T2: delayed spend against BIP-68 ----------------
-    thief = build(cb2, p2tr_for(V.KEYS.hot), [], fee=2_000, sequence=V.D_DELAY, version=2)
-    p2 = sign_note_leaf(thief, 0, V.KEYS.hot, cb2)
+    # A coinbase exactly 100 blocks deep: spendable (100 confirmations) but
+    # younger than the 144-block CSV, so the delay is the only thing that stops it.
+    cb_fresh = coinbase_outpoint(rpc("getblockcount") - 100)
+    thief = build(cb_fresh, p2tr_for(V.KEYS.hot), [], fee=2_000, sequence=V.D_DELAY, version=2)
+    p2 = sign_note_leaf(thief, 0, V.KEYS.hot, cb_fresh)
     v2 = testaccept(thief)
     reason2 = str(v2.get("reject-reason", ""))
     record(
@@ -232,18 +327,27 @@ def main():
         r_high.get("allowed") is True,
         f"allowed={r_high.get('allowed')}, reason={high_reason[:200]}",
     )
-    # Check whether the sibling eviction actually happens in the mempool
-    mem = rpc("getrawmempool")
+    # Broadcast the higher sibling and check that the node really evicted
+    # child 1. (The original T3e only checked that getrawmempool returned a
+    # list, so it could never fail.)
+    sent = None
+    try:
+        sent = rpc("sendrawtransaction", sib_high.serialize().hex())
+    except RuntimeError as e:
+        sent_err = str(e)[:160]
+    mem = set(rpc("getrawmempool"))
+    c1 = child1.txid()[::-1].hex()
+    sh = sib_high.txid()[::-1].hex()
     record(
-        "T3e child replacement on broadcast",
-        isinstance(mem, list),
-        f"mempool holds {len(mem)}. testmempoolaccept only judges; the replacement itself happens on broadcast.",
+        "T3e sibling eviction on broadcast",
+        sent is not None and sh in mem and c1 not in mem,
+        f"sent={'yes' if sent else 'no'}, new sibling in mempool={sh in mem}, child 1 evicted={c1 not in mem}",
     )
 
     passed = sum(t["ok"] for t in OUT["tests"])
     print(f"\n=== regtest E2E: {passed}/{len(OUT['tests'])} passed ===")
     OUT["blockcount_final"] = rpc("getblockcount")
-    with open(os.path.join(HERE, "regtest_results.json"), "w") as f:
+    with open(os.path.join(HERE, "docs", "regtest-results.json"), "w") as f:
         json.dump(OUT, f, indent=1, ensure_ascii=False)
 
 

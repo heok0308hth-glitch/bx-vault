@@ -1,0 +1,5 @@
+wallet: {'name': 't'}
+policy: {'loaded': True, 'size': 0, 'bytes': 0, 'usage': 0, 'total_fee': 0.0, 'maxmempool': 300000000, 'mempoolminfee': 1e-06, 'minrelaytxfee': 1e-06, 'incrementalrelayfee': 1e-06, 'unbroadcastcount': 0, 'permitbaremultisig': True, 'maxdatacarriersize': 100000, 'limitclustercount': 64, 'limitclustersize': 101000, 'optimal': True}
+relayfee: 1e-06
+dust sendrawtransaction REFUSED {"result":null,"error":{"code":-26,"message":"dust, tx with dust output must be 0-fee"},"id":"x"}
+

@@ -1,20 +1,26 @@
-Transcript of `python3 regtest_e2e.py`
-Node: Bitcoin Core 32.1.0 (/Satoshi:32.1.0/), regtest, -txindex, fresh datadir
-Recorded: 2026-12-16
-
 ====================================================================================
 Bitcoin Core: /Satoshi:32.1.0/ / note address (regtest): bcrt1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqvtshav
 ====================================================================================
   ✓ T0 real coinbase paid to the note address
       height 105, block1 coinbase 4931f81295e2fd23...:0 5,000,000,000 sats, spk matches the note
+  ✓ T0b deposit with a 240-sat P2A anchor is standard (deposit really broadcast)
+      allowed=True, vsize=210, fee=19,760 sats, anchor=240 sat, reason=-
+  ✓ T0c the deposit confirms and its output 0 pays the note script
+      txid 9152dc9c2583bb9bc05b744f39aa655ca8c5e41f9cfe34d1eddcfda6b412b38a / confirmations=1 / vsize=210 / 4 outputs, last 240 sat
+  ✓ T0d the v4 deposit (0-sat P2A, pays a fee) is refused as dust
+      allowed=False, vsize=None, reason=dust
   ✓ T1 node accepts the pre-signed cancel (cold leaf)
       self-verify=True, allowed=True, vsize=137, fee=2000 sats, reason=-
   ✓ T1b cancel confirmed on chain
       txid 20263a80da5ef4ccb7adcb981b4e39419489da2dbdc7e196baff9f3e35aa3c12 / confirmations=1 / vsize=137
+  ✓ T1c C0 (the deposit's own cancel) accepted by the node
+      spends b''9152dc9c2583bb9bc05b744f39aa655ca8c5e41f9cfe34d1eddcfda6b412b38a:0, self-verify=True, allowed=True, vsize=137, reason=-
+  ✓ T1d C0 confirmed - the funds are back with the cold key
+      txid 6ec89c55b183a7a79ed999eddbc558a44c0c7d44f12b25e46a5e7a98ce35830c / confirmations=1 / vsize=137
   ✓ T2 delayed spend before maturity rejected (non-BIP68-final)
       self-verify(signature)=True, allowed=False, reason=non-BIP68-final
   ✓ T2b same transaction accepted after 144 blocks
-      height 250, allowed=True, vsize=138, reason=-
+      height 354, allowed=True, vsize=138, reason=-
   ✓ T3a zero-fee v3 parent alone rejected (the TRUC exemption applies only to packages)
       allowed=False, fee=None, feerate=None, reason=min relay fee not met
   ✓ T3b 1P1C package [parent + child] accepted
@@ -23,18 +29,7 @@ Bitcoin Core: /Satoshi:32.1.0/ / note address (regtest): bcrt1p89qavlew8f23d6t39
       allowed=False, reason=insufficient fee (including sibling eviction)
   ✓ T3d second child (higher fee) accepted - sibling eviction
       allowed=True, reason=
-  ✓ T3e child replacement on broadcast
-      mempool holds 2. testmempoolaccept only judges; the replacement itself happens on broadcast.
+  ✓ T3e sibling eviction on broadcast
+      sent=yes, new sibling in mempool=True, child 1 evicted=True
 
-=== regtest E2E: 10/10 passed ===
-
-What each line is worth:
-
-T1 is the one that matters most. The cancel was signed by this repository's
-Schnorr, tapscript and BIP-341 sighash code, and a node that knows nothing about
-this repository accepted it and put it in a block. T2 shows BIP-68 doing the
-work rather than our own check: the same transaction that the hot key can sign
-at any moment is simply not relayable before 144 blocks have passed. T3a and T3b
-together confirm that the TRUC fee exemption is a package-level rule, which is
-the assumption the pinning model in vault_proto.py rests on, and T3c has the node
-naming the rule back at us: "insufficient fee (including sibling eviction)".
+=== regtest E2E: 15/15 passed ===

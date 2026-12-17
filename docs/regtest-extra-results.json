@@ -1,0 +1,34 @@
+{
+ "tests": [
+  {
+   "name": "X1a tip = hc+142: delayed hot spend rejected",
+   "ok": true,
+   "detail": "hc=355, tip=497, reason=non-BIP68-final"
+  },
+  {
+   "name": "X1b tip = hc+143: delayed hot spend already accepted (mempool uses tip+1)",
+   "ok": true,
+   "detail": "tip=498, allowed=True, reason=-"
+  },
+  {
+   "name": "X2a v3 cold cancel can replace the thief's v2 hot spend",
+   "ok": true,
+   "detail": "thief fee 2000 sat (138 vB); smallest accepted cancel fee = 2014 sat (137 vB)"
+  },
+  {
+   "name": "X2b after broadcast the cancel replaced the thief spend",
+   "ok": true,
+   "detail": "cancel in mempool=True, thief evicted=True"
+  },
+  {
+   "name": "X3a thief's pinning child accepted",
+   "ok": true,
+   "detail": "child 86,113 vB at 1 sat/vB = 86,113 sat"
+  },
+  {
+   "name": "X3b cancel fee needed with the pin in place",
+   "ok": true,
+   "detail": "without pin ~2014 sat; with pin 88127 sat (thief spend fee 2,000 + child fee 86,113)"
+  }
+ ]
+}
