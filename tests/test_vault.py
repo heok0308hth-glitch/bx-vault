@@ -307,6 +307,196 @@ def test_2of2_hot_leaf_the_thief_pays_for_two_keys():
     assert cancel.vsize() / steal_v0.vsize() < 0.92
 
 
+def test_single_cancel_83_lets_a_tower_add_its_utxo_and_keep_the_change():
+    """SIGHASH_SINGLE|ANYONECANPAY (0x83) commits the cold signature to output 0
+    and input 0 only: a tower appends its UTXO as input 1 and puts the unspent
+    remainder in output 1 as change instead of burning the whole UTXO."""
+    dep = V.build_deposit()
+    base = V.build_single_cancel(dep, base_fee_sats=0)
+    assert base.inputs[0].witness[0][-1] == V.SIGHASH_SINGLE_ANYONECANPAY == 0x83
+    assert B.verify_p2tr(base, 0, base._prevouts)
+    assert base.vsize() == 137
+    assert base.inputs[0].sequence == V.RBF_SEQUENCE
+    assert base.outputs[0].value == dep["note_value"]
+
+    tower_sk = V.KEYS.fees[0]
+    tower_spk = B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(tower_sk), None)[0])
+    utxo = {"txid": B.sha256(b"tower-utxo"), "vout": 0, "value": 10_000, "spk": tower_spk}
+    tx, prevs = V.attach_tower_fee_with_change(base, utxo, 2_000, tower_spk, tower_sk)
+    assert B.verify_p2tr(tx, 0, prevs) and B.verify_p2tr(tx, 1, prevs)
+    assert tx.inputs[0].witness[0] == base.inputs[0].witness[0]   # same cold signature
+    assert tx.outputs[0].value == dep["note_value"] and tx.outputs[0].script_pubkey == base.outputs[0].script_pubkey
+    assert tx.outputs[1].value == 8_000 and tx.outputs[1].script_pubkey == tower_spk
+    assert dep["note_value"] + 10_000 - sum(o.value for o in tx.outputs) == 2_000
+    assert tx.inputs[0].sequence == tx.inputs[1].sequence == V.RBF_SEQUENCE
+    assert tx.vsize() > base.vsize()
+
+    # SINGLE commits to output 0: changing it breaks the cold signature
+    bad = B.Tx(version=tx.version, locktime=tx.locktime,
+               inputs=[i.clone() for i in tx.inputs],
+               outputs=[B.TxOut(tx.outputs[0].value - 1, tx.outputs[0].script_pubkey),
+                        B.TxOut(tx.outputs[1].value + 1, tx.outputs[1].script_pubkey)])
+    bad.inputs[0].witness = list(tx.inputs[0].witness)
+    bad.inputs[1].witness = list(tx.inputs[1].witness)
+    try:
+        B.verify_p2tr(bad, 0, prevs)
+    except (B.ScriptError, ValueError):
+        pass
+    else:
+        raise AssertionError("a changed output 0 still verified under SIGHASH_SINGLE")
+
+    # output 1 is free: rewriting the change leaves the cold signature valid
+    changed = B.Tx(version=tx.version, locktime=tx.locktime,
+                   inputs=[i.clone() for i in tx.inputs],
+                   outputs=[B.TxOut(tx.outputs[0].value, tx.outputs[0].script_pubkey),
+                            B.TxOut(tx.outputs[1].value - 500, tx.outputs[1].script_pubkey)])
+    changed.inputs[0].witness = list(tx.inputs[0].witness)
+    changed.inputs[1].witness = list(tx.inputs[1].witness)
+    assert B.verify_p2tr(changed, 0, prevs)
+
+    # dust change is refused, and so is an ANYONECANPAY|ALL cancel (0x81)
+    try:
+        V.attach_tower_fee_with_change(base, utxo, 9_700, tower_spk, tower_sk)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("dust tower change was accepted")
+    all_cancel = V.build_cancel(dep, fee_sats=500)
+    try:
+        V.attach_tower_fee_with_change(all_cancel, utxo, 2_000, tower_spk, tower_sk)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a 0x81 cancel was treated as a single cancel")
+
+
+def test_tower_change_cancels_are_bip125_replacements_of_each_other():
+    dep = V.build_deposit()
+    base = V.build_single_cancel(dep, base_fee_sats=0)
+    txs = []
+    for i, fee in enumerate((2_000, 9_000)):
+        sk = V.KEYS.fees[i]
+        spk = B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(sk), None)[0])
+        utxo = {"txid": B.sha256(b"rep-tower-%d" % i), "vout": 0, "value": 10_000, "spk": spk}
+        tx, prevs = V.attach_tower_fee_with_change(base, utxo, fee, spk, sk)
+        assert B.verify_p2tr(tx, 0, prevs) and B.verify_p2tr(tx, 1, prevs)
+        txs.append(tx)
+    a, b = txs
+    assert a.inputs[0].prev_txid == b.inputs[0].prev_txid and a.txid() != b.txid()
+    fee_a = dep["note_value"] + 10_000 - sum(o.value for o in a.outputs)
+    fee_b = dep["note_value"] + 10_000 - sum(o.value for o in b.outputs)
+    assert (fee_a, fee_b) == (2_000, 9_000)
+    assert b.vsize() == a.vsize()
+    # BIP-125: higher absolute fee, no new unconfirmed inputs, every input signals
+    assert fee_b > fee_a and fee_b - fee_a > b.vsize() - 1
+    assert all(i.sequence <= 0xFFFFFFFD for i in a.inputs + b.inputs)
+    assert a.inputs[0].witness[0] == b.inputs[0].witness[0] == base.inputs[0].witness[0]
+
+
+def test_tiered_cancels_are_a_pre_signed_fee_ladder():
+    dep = V.build_deposit()
+    tiers = V.build_tiered_cancels(dep, fee_rates=[1, 5, 20, 100])
+    assert len(tiers) == 4
+    for t in tiers:
+        tx = t["tx"]
+        assert t["self_verify"] and B.verify_p2tr(tx, 0, tx._prevouts)
+        assert tx.inputs[0].witness[0][-1] == V.SIGHASH_SINGLE_ANYONECANPAY
+        assert tx.inputs[0].sequence == V.RBF_SEQUENCE
+        assert len(tx.inputs) == 1 and len(tx.outputs) == 1
+        assert t["fee_sats"] >= t["fee_rate"] * t["vsize"]
+        assert t["fee_sats"] == tx._prevouts[0].value - tx.outputs[0].value
+    fees = [t["fee_sats"] for t in tiers]
+    assert fees == sorted(fees) and len(set(fees)) == 4
+    assert fees[0] >= 137 and fees[-1] >= 100 * 137
+    assert len({(t["tx"].inputs[0].prev_txid, t["tx"].inputs[0].prev_vout) for t in tiers}) == 1
+    for a, b in zip(tiers, tiers[1:]):
+        assert b["fee_sats"] > a["fee_sats"] and b["vsize"] == a["vsize"]
+
+
+def test_self_rescue_cancel_is_a_no_tower_cpfp_package():
+    dep = V.build_deposit()
+    backup_sk = V.KEYS.fees[2]
+    backup_spk = B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(backup_sk), None)[0])
+    utxo = {"txid": B.sha256(b"backup-utxo"), "vout": 0, "value": 10_000, "spk": backup_spk}
+    res = V.self_rescue_cancel(dep, utxo, 400, backup_sk)
+    cancel, child = res["cancel"], res["child"]
+    assert cancel.version == 3 and len(cancel.inputs) == 1 and len(cancel.outputs) == 2
+    assert cancel.outputs[0].value == dep["note_value"]
+    assert cancel.outputs[1].value == 0 and cancel.outputs[1].script_pubkey == B.p2a_spk()
+    assert cancel.inputs[0].witness[0][-1] == V.SIGHASH_SINGLE_ANYONECANPAY
+    assert res["cancel_self_verify"] and res["child_self_verify"]
+    assert child.version == 3 and len(child.inputs) == 2
+    assert child.inputs[0].prev_txid == cancel.txid() and child.inputs[0].prev_vout == 1
+    assert child.inputs[0].witness == []
+    assert child.outputs[0].value == 9_600 and child.outputs[0].script_pubkey == backup_spk
+    assert res["fee_sats"] == 400 and res["change"] == 9_600
+    assert res["package_vsize"] == cancel.vsize() + child.vsize()
+    assert res["feerate"] >= 1.0 and child.vsize() <= 1_000
+    try:
+        V.build_single_cancel(dep, base_fee_sats=500, anchor=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a paying cancel carried a 0-sat ephemeral-dust anchor")
+
+
+def test_kofk_hot_leaf_and_keypath_cancel_drop_f_star():
+    """3-of-3 hot leaf: the thief pays for three keys (188 vB) and the cold
+    key path makes the cancel 111 vB, so f* = 111/188 = 0.590 (from 0.993)."""
+    pks = [V.KEYS.pk(V.KEYS.hot), V.KEYS.pk(V.KEYS.hot2), V.KEYS.pk(V.KEYS.hot3)]
+    note3 = V.VaultNote(hot_keys=pks, keypath_key=V.KEYS.pk(V.KEYS.cold))
+    assert note3.hot_kind == "3-of-3"
+    assert V.leaf_hot_script_kofk(pks[:2], V.D_DELAY) == V.leaf_hot_script_2of2(
+        pks[0], pks[1], V.D_DELAY)
+    assert note3.s_hot == V.leaf_hot_script_kofk(pks, V.D_DELAY)
+    assert len(note3.s_hot) == 107 and note3.s_hot[-1] == B.OP_CHECKSIG
+    dep = V.build_deposit(note=note3)
+    prevs = [B.TxOut(dep["note_value"], note3.spk)]
+    dest = hot_dest()
+
+    steal = V.spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 2_000, dest)],
+                        sequence=V.D_DELAY, version=2)
+    V.sign_hot_spend(steal, 0, prevs, note3, [V.KEYS.hot, V.KEYS.hot2, V.KEYS.hot3])
+    assert B.verify_p2tr(steal, 0, prevs)
+    assert steal.vsize() == 188
+
+    # two signatures are not enough, and a wrong third key fails as well
+    for label, keys in (("missing", [V.KEYS.hot, V.KEYS.hot2]),
+                        ("wrong", [V.KEYS.hot, V.KEYS.hot2, V.KEYS.fees[2]])):
+        tx = V.spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 2_000, dest)],
+                         sequence=V.D_DELAY, version=2)
+        sigs = [V.sign_tapscript_leaf(tx, 0, prevs, sk, note3.leaves[0]) for sk in keys]
+        if len(sigs) == 3:
+            tx.inputs[0].witness = note3.witness_hot_kofk(sigs)
+        else:
+            tx.inputs[0].witness = [s + b"\x01" for s in reversed(sigs)] + [note3.s_hot, note3.ctrl_hot]
+        try:
+            B.verify_p2tr(tx, 0, prevs)
+        except (B.ScriptError, ValueError):
+            pass
+        else:
+            raise AssertionError("a 3-of-3 spend passed (%s)" % label)
+
+    # the default NUMS note has no key path to spend
+    try:
+        V.build_keypath_cancel(V.build_deposit(), fee_sats=500)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a NUMS note was cancelled through the key path")
+
+    kp = V.build_keypath_cancel(dep, fee_sats=500, note=note3)
+    assert kp.vsize() == 111
+    assert B.verify_p2tr(kp, 0, kp._prevouts)
+    assert len(kp.inputs[0].witness) == 1 and len(kp.inputs[0].witness[0]) == 64
+    assert kp.inputs[0].sequence == V.RBF_SEQUENCE
+    f_kp = kp.vsize() / steal.vsize()
+    assert abs(f_kp - 0.590) < 0.005
+    leaf_cancel = V.build_cancel(dep, fee_sats=500, note=note3)
+    assert leaf_cancel.vsize() == 137 and B.verify_p2tr(leaf_cancel, 0, leaf_cancel._prevouts)
+    assert kp.vsize() / steal.vsize() < leaf_cancel.vsize() / steal.vsize()
+
+
 # --------------------------------------------------------------------------- #
 CASES = [
     test_deposit_never_issues_more_than_the_cap,
@@ -325,6 +515,11 @@ CASES = [
     test_full_chain_reports_six_verified_transactions,
     test_cancel_defaults_to_bip125_signalling_sequence,
     test_2of2_hot_leaf_the_thief_pays_for_two_keys,
+    test_single_cancel_83_lets_a_tower_add_its_utxo_and_keep_the_change,
+    test_tower_change_cancels_are_bip125_replacements_of_each_other,
+    test_tiered_cancels_are_a_pre_signed_fee_ladder,
+    test_self_rescue_cancel_is_a_no_tower_cpfp_package,
+    test_kofk_hot_leaf_and_keypath_cancel_drop_f_star,
 ]
 
 

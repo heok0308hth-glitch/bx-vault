@@ -28,7 +28,7 @@ and the 16-byte payload is exactly full:
 The 32-bit `recipient` field is not a sequential directory index. It is a
 deterministic 32-bit pin of the recipient's scriptPubKey:
 
-    recipient_tag(script_pubkey, epoch_salt=b"") -> uint32
+    recipient_tag(script_pubkey, epoch_salt=b"", seq=0, bind_seq=False) -> uint32
       = first 4 bytes of tagged_hash("bx1/recipient",
             len(salt) as 4-byte big-endian || salt || script_pubkey)
 
@@ -43,6 +43,19 @@ intended recipient's scriptPubKey (and its own coin) from a channel the
 directory does not control; the pin is what lets it check what the directory
 returns. `epoch_salt` lets a protocol epoch rotate the pin mapping without
 changing the layout.
+
+Rainbow-table hardening: bind_seq=True mixes a per-transaction `seq` (a 32-bit
+counter/nonce, e.g. seq_for_outpoint(funding txid, vout)) into the hashed salt
+through dynamic_salt(epoch_salt, seq) = len(salt)||salt||seq. The same address
+under seq=1 and seq=2 pins to different values, so a 2**32 collision table an
+attacker precomputed for one seq is useless for the next payment. The blob is
+still 80 bytes / 111 characters - not a single bit was added to the wire.
+`epoch_salt` and `seq` travel outside the blob (directory policy / per-payment
+context) and are not secret; seq only makes precomputation non-transferable.
+A targeted grind after seq is known still takes 2**32 trials, so the real fix
+is to bootstrap the recipient script once through an authenticated channel: the
+6-digit / 3-word sas_code(script_pubkey, epoch_salt) helper gives a human a
+short out-of-band check of that one-time binding (1e-6 / 2^-24 false accept).
 
 Version 1 has no fee field and no change output: the fee is whatever the
 funding output holds above amount_sat. That is only safe when the payment
@@ -165,6 +178,17 @@ MAX_VOUT = (1 << 12) - 1
 MAX_AMOUNT_SAT = (1 << 40) - 1
 RECIPIENT_TAG_DOMAIN = "bx1/recipient"
 RECIPIENT_TAG_BYTES = 4
+SEQ_DOMAIN = "bx1/seq"
+SAS_DOMAIN = "bx1/sas"
+SAS_DIGITS = 1_000_000
+# 16 x 16 = 256 short words, indexed by one byte (three words = 24 bits, the
+# same rough strength as six decimal digits ~20 bits).
+SAS_HEADS = ("amber", "brisk", "coral", "dusky", "ember", "frost", "grain", "hazel",
+             "ivory", "jolly", "kelp", "linen", "mossy", "noble", "olive", "pearl")
+SAS_TAILS = ("arch", "bark", "cove", "dawn", "fern", "glade", "hive", "isle",
+             "jade", "kite", "lark", "moon", "nest", "onyx", "peak", "reef")
+SAS_WORDS = tuple("%s-%s" % (h, t) for h in SAS_HEADS for t in SAS_TAILS)
+assert len(SAS_WORDS) == 256
 
 for _layout in LAYOUTS.values():
     assert sum(bits for _, bits in _layout) == PAYLOAD_BYTES * 8
@@ -201,25 +225,92 @@ class CodecError(ValueError):
 # --------------------------------------------------------------------------- #
 # Recipient pin
 # --------------------------------------------------------------------------- #
-def recipient_tag(script_pubkey: bytes, epoch_salt: bytes = b"") -> int:
+def dynamic_salt(epoch_salt: bytes = b"", seq: int = 0) -> bytes:
+    """len(epoch_salt) (4 B BE) || epoch_salt || seq (4 B BE).
+
+    Mixing a per-transaction `seq` into the salt makes the pin a function of
+    (scriptPubKey, epoch_salt, seq): a table of 2**32 script->pin pairs built
+    for one seq no longer matches a payment under another seq.
+    """
+    if not isinstance(epoch_salt, (bytes, bytearray)):
+        raise CodecError("epoch_salt must be bytes")
+    try:
+        s = int(seq)
+    except (TypeError, ValueError):
+        raise CodecError("seq must be a 32-bit integer") from None
+    if s < 0 or s >= (1 << 32):
+        raise CodecError("seq out of range: %d not in [0, 2**32)" % s)
+    salt = bytes(epoch_salt)
+    return struct.pack(">I", len(salt)) + salt + struct.pack(">I", s)
+
+
+def seq_for_outpoint(txid: bytes, vout: int = 0) -> int:
+    """A deterministic per-transaction seq derived from the funding outpoint.
+
+    txid is the consensus (internal) byte order, or a 64-char hex string.
+    Both phone and relay derive the same seq from the outpoint they already
+    have; an attacker cannot precompute a universal table for it.
+    """
+    if isinstance(txid, str):
+        txid = bytes.fromhex(txid)[::-1]
+    if not isinstance(txid, (bytes, bytearray)) or len(txid) != 32:
+        raise CodecError("txid must be 32 bytes")
+    if int(vout) < 0 or int(vout) >= (1 << 32):
+        raise CodecError("vout out of range")
+    msg = bytes(txid) + struct.pack("<I", int(vout))
+    return int.from_bytes(B.tagged_hash(SEQ_DOMAIN, msg)[:4], "big")
+
+
+def recipient_tag(script_pubkey: bytes, epoch_salt: bytes = b"", seq: int = 0,
+                  bind_seq: bool = False) -> int:
     """Deterministic 32-bit pin of a recipient scriptPubKey.
 
     The 32-bit `recipient` payload field carries this value instead of a
     sequential directory id. A relay (and the phone before it signs) checks
-    recipient_tag(directory.script_for(recipient), epoch_salt) == recipient and
-    refuses the payment if the directory returns a different scriptPubKey.
+    recipient_tag(directory.script_for(recipient), epoch_salt, seq, bind_seq)
+    == recipient and refuses the payment if the directory returns a different
+    scriptPubKey.
 
     The preimage is length-prefixed so an epoch salt cannot be shifted into the
     script: tagged_hash("bx1/recipient", len(salt) (4-byte big-endian) || salt
     || script_pubkey)[:4], read as a big-endian unsigned 32-bit integer.
+    With bind_seq=True the salt is dynamic_salt(epoch_salt, seq), so the tag
+    also commits to the transaction seq without changing the 80-byte blob.
+    bind_seq defaults to False: existing tags (seq=0, un-salted dynamics) are
+    unchanged for old blobs/directories.
     """
     if not isinstance(script_pubkey, (bytes, bytearray)) or len(script_pubkey) == 0:
         raise CodecError("recipient scriptPubKey must be non-empty bytes")
     if not isinstance(epoch_salt, (bytes, bytearray)):
         raise CodecError("epoch_salt must be bytes")
-    salt = bytes(epoch_salt)
+    salt = dynamic_salt(epoch_salt, seq) if bind_seq else bytes(epoch_salt)
     msg = struct.pack(">I", len(salt)) + salt + bytes(script_pubkey)
     return int.from_bytes(B.tagged_hash(RECIPIENT_TAG_DOMAIN, msg)[:RECIPIENT_TAG_BYTES], "big")
+
+
+def sas_code(script_pubkey: bytes, epoch_salt: bytes = b"", seq: int = 0,
+             bind_seq: bool = False, word_form: bool = False) -> str:
+    """Short out-of-band check code for the one-time recipient bootstrap.
+
+    Domain-separated from the pin: tagged_hash("bx1/sas", len(salt)||salt||
+    script_pubkey). Default is six decimal digits (first 3 digest bytes mod
+    1,000,000, zero-padded); word_form=True is three space-separated words from
+    the 256-word list, one per digest byte 3..5 (24 bits). A user compares this
+    once over a trusted channel (phone screen vs. merchant/ATM receipt) to
+    confirm the scriptPubKey the directory serves is the intended one. It is a
+    1-in-10**6 (digits) / 2**-24 (words) check, not an authentication protocol;
+    if the comparison channel itself is compromised it can be relayed.
+    """
+    if not isinstance(script_pubkey, (bytes, bytearray)) or len(script_pubkey) == 0:
+        raise CodecError("recipient scriptPubKey must be non-empty bytes")
+    if not isinstance(epoch_salt, (bytes, bytearray)):
+        raise CodecError("epoch_salt must be bytes")
+    salt = dynamic_salt(epoch_salt, seq) if bind_seq else bytes(epoch_salt)
+    msg = struct.pack(">I", len(salt)) + salt + bytes(script_pubkey)
+    digest = B.tagged_hash(SAS_DOMAIN, msg)
+    if word_form:
+        return " ".join(SAS_WORDS[b] for b in digest[3:6])
+    return "%06d" % (int.from_bytes(digest[:3], "big") % SAS_DIGITS)
 
 
 # --------------------------------------------------------------------------- #
@@ -277,19 +368,22 @@ def make_payload(confirm_height: int, pos_in_block: int, vout: int,
                  amount_sat: int = 0, version: int | None = None,
                  fee_rate: float | None = None,
                  recipient_spk: bytes | None = None,
-                 epoch_salt: bytes = b"") -> dict:
+                 epoch_salt: bytes = b"",
+                 seq: int = 0, bind_seq: bool = False) -> dict:
     """Build a payload dict from human-meaningful values.
 
     Give `fee_rate` (sat/vB) to get a version-2 payload with a change output.
     Without it the payload is version 1, as before.
 
     The `recipient` field is a 32-bit recipient_tag() pin. Pass `recipient_spk`
-    instead of `recipient` to compute it from the scriptPubKey directly.
+    instead of `recipient` to compute it from the scriptPubKey directly;
+    pass seq and bind_seq=True to mix a per-transaction seq into the salt
+    (dynamic_salt), which makes precomputed pin tables non-transferable.
     """
     if recipient is None:
         if recipient_spk is None:
             raise CodecError("make_payload needs recipient or recipient_spk")
-        recipient = recipient_tag(recipient_spk, epoch_salt)
+        recipient = recipient_tag(recipient_spk, epoch_salt, seq=seq, bind_seq=bind_seq)
     if confirm_height < EPOCH_BASE_HEIGHT:
         raise CodecError("height below EPOCH_BASE_HEIGHT (%d)" % EPOCH_BASE_HEIGHT)
     if version is None:
@@ -325,10 +419,13 @@ class Directory:
 
     `recipient_salt` is the optional protocol epoch salt the pin was computed
     with (b"" by default); expand_tx checks recipient_tag(script) against the
-    payload's `recipient` field and refuses a mismatch.
+    payload's `recipient` field and refuses a mismatch. `bind_seq` + `seq`
+    enable the per-transaction seq binding (dynamic_salt) for that directory.
     """
 
     recipient_salt: bytes = b""
+    bind_seq: bool = False
+    recipient_seq: int = 0
 
     def prevout(self, height: int, pos_in_block: int, vout: int):
         raise NotImplementedError
@@ -340,10 +437,13 @@ class Directory:
 class DictDirectory(Directory):
     """A Directory backed by two dictionaries. Used by the tests and the demo."""
 
-    def __init__(self, prevouts: dict, recipients: dict, epoch_salt: bytes = b""):
+    def __init__(self, prevouts: dict, recipients: dict, epoch_salt: bytes = b"",
+                 bind_seq: bool = False, seq: int = 0):
         self.prevouts = prevouts          # (height, pos, vout) -> (txid, TxOut)
         self.recipients = recipients      # recipient pin -> scriptPubKey
         self.recipient_salt = bytes(epoch_salt)
+        self.bind_seq = bool(bind_seq)
+        self.recipient_seq = int(seq)
 
     def prevout(self, height: int, pos_in_block: int, vout: int):
         try:
@@ -359,7 +459,18 @@ class DictDirectory(Directory):
             raise CodecError("unknown recipient id: %d" % recipient) from None
 
 
-def expand_tx(payload: dict, directory: Directory, epoch_salt: bytes | None = None) -> tuple[B.Tx, B.TxOut]:
+def _pin_settings(directory: Directory, epoch_salt: bytes | None,
+                  seq: int | None, bind_seq: bool | None) -> tuple[bytes, int, bool]:
+    """Resolve salt, seq and bind_seq: explicit argument first, then the directory."""
+    salt = (getattr(directory, "recipient_salt", b"") if epoch_salt is None
+            else bytes(epoch_salt))
+    s = getattr(directory, "recipient_seq", 0) if seq is None else int(seq)
+    bind = getattr(directory, "bind_seq", False) if bind_seq is None else bool(bind_seq)
+    return salt, s, bind
+
+
+def expand_tx(payload: dict, directory: Directory, epoch_salt: bytes | None = None,
+              seq: int | None = None, bind_seq: bool | None = None) -> tuple[B.Tx, B.TxOut]:
     """Build the transaction a payload describes.
 
     One input (the named funding output), one output (the recipient, for the
@@ -368,14 +479,14 @@ def expand_tx(payload: dict, directory: Directory, epoch_salt: bytes | None = No
 
     The recipient pin is checked right here, before the caller signs or
     verifies: the directory's scriptPubKey must hash to the 32-bit `recipient`
-    field, otherwise no transaction is built at all.
+    field, otherwise no transaction is built at all. With bind_seq=True the
+    hash is recipient_tag(dest, salt, seq, bind_seq=True).
     """
     height = absolute_height(payload)
     txid, prevout = directory.prevout(height, payload["pos_in_block"], payload["vout"])
     dest = directory.script_for(payload["recipient"])
-    salt = (getattr(directory, "recipient_salt", b"") if epoch_salt is None
-            else bytes(epoch_salt))
-    pin = recipient_tag(dest, salt)
+    salt, s, bind = _pin_settings(directory, epoch_salt, seq, bind_seq)
+    pin = recipient_tag(dest, salt, seq=s, bind_seq=bind)
     if pin != payload["recipient"]:
         raise CodecError(
             "recipient pin mismatch: payload carries %d but the directory's scriptPubKey pins to %d"
@@ -424,7 +535,8 @@ def _fee_of(tx: B.Tx, prevout: B.TxOut) -> int:
 
 def sign(payload: dict, directory: Directory, seckey: bytes,
          max_feerate: float = DEFAULT_MAX_FEERATE,
-         epoch_salt: bytes | None = None) -> bytes:
+         epoch_salt: bytes | None = None,
+         seq: int | None = None, bind_seq: bool | None = None) -> bytes:
     """Return the 80-byte blob for this payload.
 
     The funding output must be a P2TR key-path output of `seckey`; the tweak is
@@ -432,7 +544,7 @@ def sign(payload: dict, directory: Directory, seckey: bytes,
     fee rate is above `max_feerate`, the usual sign of a mistyped amount, and
     refuses a directory whose scriptPubKey does not match the recipient pin.
     """
-    tx, prevout = expand_tx(payload, directory, epoch_salt=epoch_salt)
+    tx, prevout = expand_tx(payload, directory, epoch_salt=epoch_salt, seq=seq, bind_seq=bind_seq)
     fee = _fee_of(tx, prevout)
     if max_feerate and fee / tx.vsize() > max_feerate:
         raise CodecError("refusing to sign: fee %d sat is %.0f sat/vB, above %.0f. "
@@ -452,7 +564,8 @@ def _output_key(script_pubkey: bytes) -> bytes:
 
 def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0,
            max_feerate: float = DEFAULT_MAX_FEERATE,
-           epoch_salt: bytes | None = None) -> dict:
+           epoch_salt: bytes | None = None,
+           seq: int | None = None, bind_seq: bool | None = None) -> dict:
     """Verify a blob against the directory and return the decoded payload.
 
     Nothing outside the blob and the directory is needed: the public key that
@@ -470,7 +583,7 @@ def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0,
     if payload["version"] not in SUPPORTED_VERSIONS:
         raise CodecError("unsupported blob version: %d" % payload["version"])
 
-    tx, prevout = expand_tx(payload, directory, epoch_salt=epoch_salt)
+    tx, prevout = expand_tx(payload, directory, epoch_salt=epoch_salt, seq=seq, bind_seq=bind_seq)
     msg = sighash_for(tx, prevout)
     if not B.schnorr_verify(msg, _output_key(prevout.script_pubkey), sig):
         raise CodecError("signature does not cover this payment")
@@ -487,12 +600,13 @@ def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0,
 
 
 def build_signed_tx(blob: bytes, directory: Directory,
-                    epoch_salt: bytes | None = None) -> B.Tx:
+                    epoch_salt: bytes | None = None,
+                    seq: int | None = None, bind_seq: bool | None = None) -> B.Tx:
     """The transaction a relay would broadcast for this blob, witness included."""
     payload = unpack(blob[:PAYLOAD_BYTES])
     if payload["version"] not in SUPPORTED_VERSIONS:
         raise CodecError("unsupported blob version: %d" % payload["version"])
-    tx, _ = expand_tx(payload, directory, epoch_salt=epoch_salt)
+    tx, _ = expand_tx(payload, directory, epoch_salt=epoch_salt, seq=seq, bind_seq=bind_seq)
     tx.inputs[0].witness = [blob[PAYLOAD_BYTES:]]
     return tx
 
@@ -536,9 +650,11 @@ def dearmor(text: str) -> bytes:
 
 
 def decode_text(text: str, directory: Directory, min_feerate: float = 1.0,
-                epoch_salt: bytes | None = None) -> dict:
+                epoch_salt: bytes | None = None,
+                seq: int | None = None, bind_seq: bool | None = None) -> dict:
     """One call for the relay: SMS text in, verified payload out."""
-    return verify(dearmor(text), directory, min_feerate=min_feerate, epoch_salt=epoch_salt)
+    return verify(dearmor(text), directory, min_feerate=min_feerate, epoch_salt=epoch_salt,
+                  seq=seq, bind_seq=bind_seq)
 
 
 # --------------------------------------------------------------------------- #

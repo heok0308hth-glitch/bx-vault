@@ -247,11 +247,20 @@ def sign_chain(chain: list[dict], cold_sk: bytes | None = None,
 
 def build_stage_cancels(chain: list[dict], fee_sats: int = 500,
                         cold_sk: bytes | None = None, note=None,
-                        sequence: int = V.RBF_SEQUENCE) -> list[dict]:
+                        sequence: int = V.RBF_SEQUENCE, single: bool = False) -> list[dict]:
     """C_i for every stage: the cancel of that stage's note output.
 
-    Signed ANYONECANPAY|ALL at deposit time, so a tower can add its own fee
-    input later and the cold signature stays valid byte for byte.
+    Signed at deposit time. By default the signature is ANYONECANPAY|ALL
+    (0x81): a tower can add its own fee input and the cold signature stays
+    valid byte for byte, but the single fixed output means the tower UTXO's
+    whole value goes to the fee (build_tower_cancel, no change).
+
+    single=True signs SIGHASH_SINGLE|ANYONECANPAY (0x83) instead: output 0 is
+    still committed, so a tower can append its UTXO as input 1 and put the
+    unspent remainder in output 1 as change (V.attach_tower_fee_with_change),
+    removing the all-UTXO burn. With anchor=True on a stage cancel (see
+    V.self_rescue_cancel) the cold/backup wallet can also pull the cancel by
+    CPFP without any tower.
 
     The input's nSequence is RBF_SEQUENCE (0xFFFFFFFD), not final: BIP-68 is
     disabled (the cold leaf has no CSV) and the cancel opts into BIP-125, so
@@ -265,7 +274,7 @@ def build_stage_cancels(chain: list[dict], fee_sats: int = 500,
     _check_chain_note(chain, note)
     dest, _ = B.taproot_tweak(KEYS_pk(cold_sk), None)
     dest_spk = B.p2tr_scriptpubkey(dest)
-    ht = B.SIGHASH_ANYONECANPAY | B.SIGHASH_ALL
+    ht = V.SIGHASH_SINGLE_ANYONECANPAY if single else (B.SIGHASH_ANYONECANPAY | B.SIGHASH_ALL)
     out = []
     for st in chain:
         tx = B.Tx(version=3, locktime=0,
@@ -274,9 +283,20 @@ def build_stage_cancels(chain: list[dict], fee_sats: int = 500,
         prevs = [B.TxOut(st["value_out"], note.spk)]
         sig = V.sign_tapscript_leaf(tx, 0, prevs, cold_sk, note.leaves[1], hash_type=ht)
         tx.inputs[0].witness = note.witness_cold(sig, ht)
+        tx._prevouts = prevs
         out.append({"stage": st["stage"], "tx": tx, "fee": fee_sats,
-                    "prevouts": prevs, "self_verify": B.verify_p2tr(tx, 0, prevs)})
+                    "prevouts": prevs, "self_verify": B.verify_p2tr(tx, 0, prevs),
+                    "hash_type": ht})
     return out
+
+
+def build_single_stage_cancels(chain: list[dict], fee_sats: int = 500,
+                               cold_sk: bytes | None = None, note=None,
+                               sequence: int = V.RBF_SEQUENCE) -> list[dict]:
+    """build_stage_cancels(single=True): each stage cancel is signed
+    SIGHASH_SINGLE|ANYONECANPAY, ready for V.attach_tower_fee_with_change."""
+    return build_stage_cancels(chain, fee_sats=fee_sats, cold_sk=cold_sk, note=note,
+                               sequence=sequence, single=True)
 
 
 def KEYS_pk(sk: bytes) -> bytes:
@@ -386,6 +406,15 @@ def build_tower_cancel(cancel: dict, tower_utxo: dict, tower_sk: bytes) -> tuple
     tx.inputs[0].witness = list(c.inputs[0].witness)
     tx.inputs[1].witness = [V.sign_keypath(tx, 1, prevs, tower_sk, hash_type=B.SIGHASH_ALL)]
     return tx, prevs
+
+
+# Zero-burn single-cancel helpers live in vault_proto; exposed here because the
+# refresh chain's stage cancels run through them.
+build_single_cancel = V.build_single_cancel
+attach_tower_fee_with_change = V.attach_tower_fee_with_change
+build_tiered_cancels = V.build_tiered_cancels
+self_rescue_cancel = V.self_rescue_cancel
+build_keypath_cancel = V.build_keypath_cancel
 
 
 def tower_fee_utxo_value(target_feerate: float, tx_vsize: int, embedded_fee: int) -> int:
@@ -806,6 +835,34 @@ def scenario_hardening():
     print("  tower availability (at least one of K reachable): "
           + "; ".join(f"K={k} up={up}: {tower_availability(k, up) * 100:.2f}%" for k in (1, 3, 5) for up in (0.99,)))
 
+    # ---- (d) zero-burn tower fee on a stage cancel: SINGLE|ANYONECANPAY + change ----
+    c_single = build_single_stage_cancels(chain, fee_sats=500)[0]
+    stage_utxo = {"txid": B.sha256(b"stage-tower-utxo"), "vout": 0, "value": 10_000,
+                  "spk": _key_spk(tower_sk_a)}
+    tx_change, prevs_change = V.attach_tower_fee_with_change(
+        c_single["tx"], stage_utxo, 2_000, _key_spk(tower_sk_a), tower_sk_a)
+    change_ok = B.verify_p2tr(tx_change, 0, prevs_change) and B.verify_p2tr(tx_change, 1, prevs_change)
+    same_stage_sig = tx_change.inputs[0].witness[0] == c_single["tx"].inputs[0].witness[0]
+    stage_fee = note_value + 10_000 - sum(o.value for o in tx_change.outputs)
+    stage_change = tx_change.outputs[1].value
+    assert c_single["tx"].inputs[0].witness[0][-1] == V.SIGHASH_SINGLE_ANYONECANPAY == 0x83
+    assert change_ok and same_stage_sig and stage_change == 8_000 and stage_fee == 2_500
+
+    # ---- (e) no tower: the cold/backup wallet pulls C1 through its P2A anchor (CPFP) ----
+    backup_sk = V.KEYS.fees[2]
+    backup_utxo = {"txid": B.sha256(b"stage-backup-utxo"), "vout": 0, "value": 10_000,
+                   "spk": _key_spk(backup_sk)}
+    stage_like = {"tx": chain[0]["tx"], "note_value": chain[0]["value_out"], "note": V.NOTE}
+    rescue = V.self_rescue_cancel(stage_like, backup_utxo, 400, backup_sk)
+    assert rescue["cancel_self_verify"] and rescue["child_self_verify"]
+    assert rescue["cancel"].outputs[1].value == 0 and rescue["cancel"].outputs[1].script_pubkey == B.p2a_spk()
+    print(f"  zero-burn stage cancel: C1_single {c_single['tx'].vsize()} vB (0x83); with 10,000-sat tower UTXO "
+          f"fee {stage_fee} sat (500 embedded + 2,000) -> {tx_change.vsize()} vB, change {stage_change:,} sat "
+          f"returned (same cold sig={same_stage_sig}, verify={change_ok})")
+    print(f"  no-tower stage self-rescue: cancel {rescue['cancel'].vsize()} vB + child {rescue['child'].vsize()} vB "
+          f"= {rescue['package_vsize']} vB package, fee 400 sat = {rescue['feerate']:.2f} sat/vB, "
+          f"change {rescue['change']:,} sat; verified={rescue['cancel_self_verify'] and rescue['child_self_verify']}")
+
     out = {
         "id": "S12_hardening",
         "batched_child": {"standalone_payment_vsize": standalone.vsize(),
@@ -826,6 +883,21 @@ def scenario_hardening():
                              "rbf_sequence": c1["tx"].inputs[0].sequence,
                              "verified": ok_a and ok_b},
         "availability": avail,
+        "zero_burn_stage": {
+            "single_cancel_vsize": c_single["tx"].vsize(),
+            "single_cancel_hash_type": c_single["tx"].inputs[0].witness[0][-1],
+            "tower_utxo": 10_000, "tower_fee_added": 2_000, "embedded_fee": 500,
+            "total_fee": stage_fee, "change_returned": stage_change,
+            "tower_cancel_vsize": tx_change.vsize(),
+            "same_cold_signature": same_stage_sig, "verified": change_ok,
+            "self_rescue_cancel_vsize": rescue["cancel"].vsize(),
+            "self_rescue_child_vsize": rescue["child"].vsize(),
+            "self_rescue_package_vsize": rescue["package_vsize"],
+            "self_rescue_fee_sats": rescue["fee_sats"],
+            "self_rescue_feerate": round(rescue["feerate"], 3),
+            "self_rescue_change_sats": rescue["change"],
+            "self_rescue_verified": rescue["cancel_self_verify"] and rescue["child_self_verify"],
+        },
     }
     V.RESULTS.setdefault("scenarios", []).append(out)
     return out

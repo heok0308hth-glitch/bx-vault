@@ -380,6 +380,34 @@ def test_profile_maintenance_cost_drops_with_longer_refresh_and_batching():
         assert prof["stages_for_one_year"] * prof["refresh_blocks"] >= 365 * 144
 
 
+def test_single_stage_cancels_support_tower_change_and_no_tower_self_rescue():
+    chain = chain_of(1, anchor=0)
+    cans = RC.build_single_stage_cancels(chain, fee_sats=500)
+    c = cans[0]
+    assert c["hash_type"] == V.SIGHASH_SINGLE_ANYONECANPAY == 0x83
+    assert c["self_verify"] and c["tx"].inputs[0].witness[0][-1] == 0x83
+    tower_sk = V.KEYS.fees[0]
+    tower_spk = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(tower_sk), None)[0])
+    utxo = {"txid": B.sha256(b"stage-tower"), "vout": 0, "value": 10_000, "spk": tower_spk}
+    tx, prevs = RC.attach_tower_fee_with_change(c["tx"], utxo, 2_000, tower_spk, tower_sk)
+    assert B.verify_p2tr(tx, 0, prevs) and B.verify_p2tr(tx, 1, prevs)
+    assert tx.inputs[0].witness[0] == c["tx"].inputs[0].witness[0]
+    assert tx.outputs[0].value == 999_500 and tx.outputs[1].value == 8_000
+    assert 1_000_000 + 10_000 - sum(o.value for o in tx.outputs) == 2_500
+
+    backup_sk = V.KEYS.fees[2]
+    backup_spk = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(backup_sk), None)[0])
+    butxo = {"txid": B.sha256(b"stage-backup"), "vout": 0, "value": 10_000, "spk": backup_spk}
+    res = RC.self_rescue_cancel({"tx": chain[0]["tx"], "note_value": chain[0]["value_out"],
+                                 "note": V.NOTE}, butxo, 400, backup_sk)
+    assert res["cancel_self_verify"] and res["child_self_verify"]
+    assert res["cancel"].outputs[0].value == 1_000_000
+    assert res["cancel"].outputs[1].script_pubkey == B.p2a_spk()
+    assert res["cancel"].outputs[1].value == 0
+    assert res["child"].inputs[0].prev_txid == res["cancel"].txid()
+    assert res["change"] == 9_600 and res["feerate"] >= 1.0
+
+
 CASES = [
     test_chain_length_and_value_series,
     test_zero_anchor_keeps_the_note_value,
@@ -411,6 +439,7 @@ CASES = [
     test_batched_child_adds_only_the_anchor_input,
     test_long_delay_profiles_build_verifiable_chains,
     test_profile_maintenance_cost_drops_with_longer_refresh_and_batching,
+    test_single_stage_cancels_support_tower_change_and_no_tower_self_rescue,
 ]
 
 

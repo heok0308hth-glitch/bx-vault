@@ -56,7 +56,8 @@ def main() -> int:
                          ("regtest_e2e_refresh.py", "regtest-refresh-results.json"),
                          ("regtest_e2e_y9.py", "regtest-y9-results.json"),
                          ("psbt_node_check.py", "psbt-node-results.json"),
-                         ("regtest_e2e_hardening.py", "regtest-hardening-results.json")):
+                         ("regtest_e2e_hardening.py", "regtest-hardening-results.json"),
+                         ("regtest_e2e_zeroburn.py", "regtest-zeroburn-results.json")):
         doc = load(path)
         core = core or doc.get("core_version")
         c = counted(doc)
@@ -67,6 +68,7 @@ def main() -> int:
     y9 = load("regtest-y9-results.json")
     psbt = load("psbt-node-results.json")
     hardening = load("regtest-hardening-results.json")
+    zeroburn = load("regtest-zeroburn-results.json")
 
     t0b = find(e2e, "T0b")
     t0c = find(e2e, "T0c")
@@ -80,6 +82,10 @@ def main() -> int:
     h2f = find(hardening, "H2f")
     h3a = find(hardening, "H3a")
     h3d = find(hardening, "H3d")
+    z1a = find(zeroburn, "Z1a")
+    z1b = find(zeroburn, "Z1b")
+    z2b = find(zeroburn, "Z2b")
+    k1f = find(zeroburn, "K1f")
 
     offline_code, offline_tail = run(["tests/run_tests.py"], "offline-tests-transcript.txt")
     demo_code, demo_tail = run([os.path.join("demo", "check_demo_js.py")],
@@ -88,7 +94,7 @@ def main() -> int:
     summary = {
         "generated_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "core_version": core,
-        "what_this_is": "the fixed3 re-run: REVIEW v3's four defects, checked against Bitcoin Core 32.1",
+        "what_this_is": "the fixed3 re-run plus the zero-burn/keypath round: every hardening claim checked against Bitcoin Core 32.1",
         "regtest_runs": runs,
         "regtest_total": {"passed": sum(r["passed"] for r in runs.values()),
                           "total": sum(r["total"] for r in runs.values())},
@@ -117,6 +123,14 @@ def main() -> int:
                 "test": h3a["name"], "ok": h3a["ok"], "detail": h3a["detail"]},
             "multi_tower_bip125_escalation_on_node": {
                 "test": h3d["name"], "ok": h3d["ok"], "detail": h3d["detail"]},
+            "zero_burn_tower_change_on_node": {
+                "test": z1a["name"], "ok": z1a["ok"], "detail": z1a["detail"]},
+            "zero_burn_bip125_replacement_on_node": {
+                "test": z1b["name"], "ok": z1b["ok"], "detail": z1b["detail"]},
+            "no_tower_self_rescue_cpfp_on_node": {
+                "test": z2b["name"], "ok": z2b["ok"], "detail": z2b["detail"]},
+            "keypath_cancel_3of3_on_node": {
+                "test": k1f["name"], "ok": k1f["ok"], "detail": k1f["detail"]},
         },
         "offline": {
             "run_tests": {"exit": offline_code, "tail": offline_tail,
@@ -131,9 +145,10 @@ def main() -> int:
             "be 0-fee\" (docs/regtest-diag-dust.json). "
             "regtest_e2e.py, regtest_e2e_extra.py, regtest_e2e_refresh.py and psbt_node_check.py "
             "ran in one fresh data directory, in that order (./run_regtest.sh ...); "
-            "regtest_e2e_y9.py and regtest_e2e_hardening.py each ran in their own fresh data "
-            "directory because their heights are computed from their own start and the "
-            "hardening run mines past 4,000 blocks (regtest subsidies halve every 150 blocks). "
+            "regtest_e2e_y9.py, regtest_e2e_hardening.py and regtest_e2e_zeroburn.py each ran in "
+            "their own fresh data directory because their heights are computed from their own "
+            "start and the hardening run mines past 4,000 blocks (regtest subsidies halve every "
+            "150 blocks). "
             "Every script writes its own result file and "
             "run_regtest.sh keeps its transcript next to it."
         ),

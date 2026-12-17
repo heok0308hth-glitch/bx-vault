@@ -1,0 +1,31 @@
+========================================================================================
+Bitcoin Core /Satoshi:32.1.0/ / zero-burn cancels, self rescue, 3-of-3 key path
+========================================================================================
+  OK Z1a tower A attaches a 10,000-sat UTXO to a SIGHASH_SINGLE|ANYONECANPAY cancel, pays 2,000 sat and gets 8,000 sat change back (no full-UTXO burn)
+      vsize=238, fee=2000 sat (8.40 sat/vB) vs the old ANYONECANPAY|ALL shape that sent all 10,000 sat to the fee; cold sig 0x83 same=True; output0=1000000 sat cold, output1=8000 sat tower; allowed=True, in mempool=True
+  OK Z1b tower B replaces A by BIP-125 with the same cold signature (10,000-sat UTXO, 9,000 sat fee, 1,000 sat change)
+      vsize=238 (same as A=238), fee=9000 sat (37.82 sat/vB, +7000 over A); cold sig same=True; allowed=True; send=True err=None; B in mempool=True, A evicted=True
+  OK Z1c the replacement confirms: single cancel returns the note to cold and B's change to B (10,000-sat UTXO, only 9,000 sat spent)
+      txid 6546f35012b3d85b..., conf=1, spends note 4e2c503d21965e49:0; output0=1,000,000 sat -> cold, output1=1,000 sat -> tower B; fee=9000 sat
+  OK Z2a no tower: the 0-fee cancel with a 0-sat P2A anchor is refused alone, and the 1P1C package [cancel, child] is accepted
+      cancel 150 vB (base fee 0, output0=1,000,000 sat cold, output1=0 sat P2A) alone allowed=False (min relay fee not met); child 153 vB carries the anchor input (41 vB, witness empty) + backup UTXO; package 303 vB, fee 400 sat = 1.32 sat/vB; package_msg=success  err=None
+  OK Z2b the no-tower self-rescue package mines: full note back to cold, 9,600 sat change to the backup key
+      cancel conf=1, child conf=1; child spends cancel:1 (the P2A anchor); output0=1,000,000 sat cold, child change=9,600 sat backup (backup UTXO 10,000 - 400 fee)
+  OK Z3a three pre-signed SIGHASH_SINGLE|ANYONECANPAY cancels at 2/10/50 sat/vB: each is accepted and the higher one replaces the previous by BIP-125
+      tier 2.0 sat/vB fee 274 sat/137 vB allowed=True in mem=True; tier 10.0 sat/vB fee 1370 sat/137 vB allowed=True in mem=True; tier 50.0 sat/vB fee 6850 sat/137 vB allowed=True in mem=True; same note outpoint=True
+  OK Z3b the top rung (50 sat/vB) confirms and returns note_value - its embedded fee to cold
+      txid 0cb9f9f74a66a29e..., conf=1, output0=993,150 sat (note 1,000,000 - fee 6850 sat = 50.0 sat/vB), cold spk matches=True
+  OK K1a 3-of-3 delayed spend verifies offline (188 vB) and is refused before the delay (non-BIP68-final)
+      hc=629, tip=730, self-verify=True, vsize=188, allowed=False, reason=non-BIP68-final
+  OK K1b 3-of-3 spend with all three signatures is accepted at tip hc+143 (CSV boundary)
+      tip hc+143: allowed=True, vsize=188
+  OK K1c the node's script check refuses a 3-of-3 spend carrying only two signatures
+      witness has 2 sigs at tip hc+143: allowed=False, reason=mempool-script-verify-flag-failed (Operation not valid with the current stack size)
+  OK K1d the node's script check refuses a 3-of-3 spend whose third signature is from the wrong key
+      third sig by the wrong key at tip hc+143: allowed=False, reason=mempool-script-verify-flag-failed (Invalid Schnorr signature)
+  OK K1e the 3-of-3 delayed spend confirms on chain (three keys paid on chain)
+      txid dd6dad22581fce78..., conf=1, vsize=188 vB, output -> merchant spk=True
+  OK K1f the key-path cold cancel (111 vB, 1-in/1-out, no CSV) is accepted right after the deposit, mines, and gives f* = 111/188 = 0.590
+      deposit at 876, vsize=111, allowed=True, send=True err=None; conf=1, output=999,500 sat to cold; f*=0.590 (3-of-3 theft 188 vB; cold-leaf cancel 137 vB would be 0.729)
+
+=== regtest zero-burn/keypath: 13/13 ===

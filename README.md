@@ -45,9 +45,10 @@ leaf[1] cold : <COLD> OP_CHECKSIG                       spendable immediately
 ```
 
 The delay is a profile parameter (`VaultNote(delay=144 | 1008 | 2016)`, see
-Hardening below), and the hot leaf has an optional 2-of-2 form,
-`<delay> OP_CSV OP_DROP <HOT_A> OP_CHECKSIGVERIFY <HOT_B> OP_CHECKSIG`
-(`VaultNote(hot_keys=[...])`), which makes the thief pay for two keys.
+Hardening below), and the hot leaf has an optional k-of-k form,
+`<delay> OP_CSV OP_DROP <K1> OP_CHECKSIGVERIFY ... <KK> OP_CHECKSIG`
+(`VaultNote(hot_keys=[...])`; 2-of-2 is the two-key case), which makes the
+thief pay for every hot key.
 
 Three decisions follow from the measurements below.
 
@@ -58,8 +59,9 @@ pays for his own branch: 138 vB against 137 vB, so `f* = 0.993`, and a defender
 willing to burn 99.3% of the note wins at equal total fee. That is still not a
 defence, because the thief picks his own shape after the cancel is signed (S8
 below); the optional 2-of-2 hot leaf raises the thief's spend to 163 vB and
-lowers `f*` to 0.840 (Hardening below), which lowers but does not remove the
-auction. An earlier version called the 1.24 case "Revault-shaped"; it is not,
+lowers `f*` to 0.840, and 3-of-3 plus the key-path cold cancel reaches 0.590
+(Hardening 2 and Round 4 below) - lower, but never out of the auction. An
+earlier version called the 1.24 case "Revault-shaped"; it is not,
 because Revault's manager spend is a P2WSH script with a CSV.
 
 **The delay counts from confirmation.** Once a note is older than the delay,
@@ -445,11 +447,13 @@ window and nobody else broadcasts the cancel, the BIP-68 delay expires and the
 thief's delayed-hot spend is valid. Miner censorship is likewise outside the
 script: consensus cannot force a miner to include the cancel (or the refresh);
 a miner that ignores it can let a mature thief spend confirm while the cancel
-is relayed. Neither 2-of-2 nor RBF changes that. Each tower also burns its own
-fee UTXO (no change output), so towers need a funded fee wallet and an
-incentive; a tower holding the signed chain still has a liveness veto (N4), and
-RBF escalation only works if the newer cancel reaches miners before the older
-one confirms. The fee race is lowered, not removed: 2-of-2 assumes the thief
+is relayed. Neither k-of-k nor RBF changes that. On the default
+`ANYONECANPAY|ALL` cancel each tower burns its own fee UTXO (the single output
+is fixed); the `SINGLE|ANYONECANPAY` cancel in Round 4 adds a change output so
+the tower pays only the fee it chooses, but it still needs a funded fee wallet
+and an incentive. A tower holding the signed chain still has a liveness veto
+(N4), and RBF escalation only works if the newer cancel reaches miners before
+the older one confirms. The fee race is lowered, not removed: 2-of-2 assumes the thief
 holds both hot keys (if the 2FA/secure-element key stays separate he cannot use
 hot leaf at all), the winning bid still costs 84-91% of the note, and batched
 thief spends still lower per-note vB. Pinning after maturity (X3) still sets
@@ -496,6 +500,80 @@ not control; the pin only lets it check what the directory returns. SMS
 plaintext privacy (the carrier sees the sender, outpoint, amount and pin) and
 change-address reuse are unchanged.
 
+### Round 4: the three limits pushed one step further
+
+**(a) The tower no longer burns its UTXO - `SIGHASH_SINGLE|ANYONECANPAY`.**
+`build_single_cancel()` signs the cold leaf with 0x83: input 0 is the note,
+output 0 is the cold return (`value - base_fee`), and the signature commits to
+that output only (the output at input 0's index) and to input 0 only.
+`attach_tower_fee_with_change()` appends the tower's (or any rescuer's) UTXO as
+input 1 and puts `utxo_value - fee` in output 1, so only the fee is spent.
+On Core 32.1 (Z1): a 10,000-sat UTXO with a 2,000-sat fee returns 8,000 sat to
+the tower (238 vB, 8.40 sat/vB); a second tower's 10,000-sat UTXO with a
+9,000-sat fee returns 1,000 sat and replaces the first by BIP-125 with the
+*same* cold signature (37.82 sat/vB); the replacement mines. The old
+`ANYONECANPAY|ALL` shape is kept and still burns the whole UTXO because it
+commits to its fixed output.
+
+With no tower at all, `self_rescue_cancel()` builds a 0-fee cancel (150 vB)
+carrying a 0-sat P2A anchor as output 1; the cold/backup wallet spends that
+anchor plus one of its own UTXOs in a v3 child (153 vB, 41 vB of it the anchor
+input). On Core 32.1 the cancel alone is refused (min relay fee), the 1P1C
+package [cancel, child] is accepted (303 vB, 400 sat = 1.32 sat/vB), mines,
+and returns the full note to cold with 9,600 sat change to the backup key (Z2).
+`build_tiered_cancels(fee_rates=[...])` pre-signs a ladder of 0x83 cancels at
+deposit time (137 vB each: 1/5/20/100 sat/vB = 137/685/2,740/13,700 sat); at
+2/10/50 sat/vB each rung replaced the previous by BIP-125 and the top one
+confirmed (Z3).
+
+What remains: the burn is gone, the fee is not - a tower still spends real
+sats, and if every tower is down *and* the user's cold/backup wallet is offline
+for the whole window, nobody broadcasts and BIP-68 expires. A bump needs the
+newer transaction to reach miners first (RBF) or a 1P1C relay for CPFP. If the
+Bitcoin network itself is censored (no miner includes the cancel) or mining
+halts, no transaction of any shape confirms; that is outside consensus and
+cannot be fixed in the vault.
+
+**(b) k-of-k hot leaf and the key-path cold cancel.** `VaultNote(hot_keys=[...])`
+now generalises to any k keys (`<delay> OP_CSV OP_DROP <k1> OP_CHECKSIGVERIFY ...
+<kk> OP_CHECKSIG`), and `VaultNote(keypath_key=...)` can put the cold key in the
+internal key instead of NUMS. The thief has no cold key, so he still pays for
+the delayed leaf: 138 vB (1-of-1), 163 vB (2-of-2), 188 vB (3-of-3). The cold
+key-path spend is one 64-byte signature, 1-in/1-out: 110.5 vB (111 vB
+measured), so `f*` = 0.804 / 0.681 / **0.590** against those theft shapes,
+versus 0.993 / 0.840 / 0.729 with the 137-vB cold-leaf cancel (S14). On Core
+32.1 the 3-of-3 leaf refuses two signatures and a wrong third key by the script
+check, refuses before the delay (non-BIP68-final), accepts at tip hc+143 and
+mines (188 vB); the 111-vB key-path cancel is accepted right after the deposit
+and mines (K1). What remains: f* < 1 is still an auction - the winning bid costs
+59% of the note, the thief picks his own output shape and can batch notes (S8),
+and all k hot keys stolen means he holds that leaf; the key-path variant assumes
+the cold key is a real taproot key (MuSig2 in practice), while the default note
+keeps NUMS. A cold key leak loses the note through either path, and refresh
+or sweep must still beat maturity.
+
+**(c) seq-bound pin and SAS.** `recipient_tag(spk, epoch_salt, seq, bind_seq=True)`
+hashes `dynamic_salt(epoch_salt, seq) = len(salt) || salt || seq` with the
+script, so the same address pins differently under different transaction `seq`
+values (`seq_for_outpoint(txid, vout)` derives one deterministically from the
+funding outpoint). A 2**32 collision table precomputed for one seq no longer
+matches a payment under another seq; the wire format is unchanged (payload
+16 B + signature 64 B = 80 B, `bx1:` 111 characters, 0 bits added).
+`Directory(bind_seq=..., seq=...)` and the `seq=/bind_seq=` arguments on
+`make_payload`, `expand_tx`, `sign`, `verify`, `build_signed_tx` and
+`decode_text` carry it; a directory on another seq fails with
+`recipient pin mismatch` before the signature is checked. `sas_code(spk,
+epoch_salt)` returns a separate-domain 6-digit code (or, with `word_form=True`,
+three words from a 256-word list, 24 bits) for a one-time human comparison over
+a trusted channel (`tests/test_codec.py` is 28 checks).
+
+What remains: the pin is still 32 bits - once seq is known a targeted grind is
+still about 2**32 trials; the dynamic salt kills universal precomputation, not
+per-target work. The phone still needs the recipient script and its own coin
+from a channel the directory does not control; SAS is a 1e-6 / 2**-24 check,
+not authentication, and can be relayed if the comparison channel is
+compromised. SMS plaintext privacy and change-address reuse are unchanged.
+
 ## Where this does not work
 
 * **The thief's fee race is lowered, not solved.** `f* = 0.993` is a ratio of two shapes,
@@ -509,9 +587,11 @@ change-address reuse are unchanged.
   the thief's spend to 163 vB (151 vB with a v0 output), so `f*` = 0.840 /
   0.907 (S11, H1) - but that assumes the thief holds both hot keys, the winning
   bid still burns 84-91% of the note, and batched thief spends still lower the
-  per-note vB. The only real defence is moving the coins before maturity, and
-  that depends on the client being online. Refresh interval must be shorter
-  than the delay, or the note is simply a hot wallet.
+  per-note vB. A 3-of-3 hot leaf plus the key-path cold cancel lowers `f*` to
+  0.590 (Round 4b), still at 59% of the note. The only real defence is moving
+  the coins before maturity, and that depends on the client being online.
+  Refresh interval must be shorter than the delay, or the note is simply a hot
+  wallet.
 * **Refreshing costs money, less with profiles and batching.** One refresh per
   note is 137 vB through the cold leaf, or 303 vB as a 1P1C package through
   the refresh chain (150 + 153), or 191 vB with the batched child (150 + 41);
@@ -530,10 +610,12 @@ change-address reuse are unchanged.
   by BIP-125 with the same cold signature (H3), but if all K towers are down for
   the whole window, or a miner refuses to include the cancel at all, BIP-68's
   delay expires and the thief wins. Consensus has no rule that forces a miner
-  to include a transaction, so this cannot be fixed in the vault script. Each
-  tower burns its own fee UTXO (no change output), and a tower that holds the
-  signed chain still has a liveness veto (N4). RBF escalation also needs the
-  newer cancel to reach miners before the older one confirms.
+  to include a transaction, so this cannot be fixed in the vault script. On the
+  `ANYONECANPAY|ALL` cancel each tower burns its own fee UTXO; the
+  `SINGLE|ANYONECANPAY` cancel and its change output (Round 4a) remove that
+  burn but not the fee. A tower that holds the signed chain still has a
+  liveness veto (N4). RBF escalation also needs the newer cancel to reach
+  miners before the older one confirms.
 * **The refresh chain makes the race avoidable, not winnable.** Measured: a
   refresh pushed at 1 sat/vB while the thief's v2 spend is already relayable is
   replaced by him (14.5 sat/vB against 1.0), and a package that does displace a
@@ -560,9 +642,9 @@ change-address reuse are unchanged.
 * **The float cap is a wallet invariant, not a consensus rule.** A buggy wallet
   can issue more.
 * **Not implemented:** MuSig2 (the cold side is a single key here; the hot side
-  has the optional 2-of-2 leaf above, and `cold2` exists in the keyring but is
-  not used), fee estimation, miniscript, descriptor support, a wallet, and a
-  mainnet run. PSBT is implemented (`psbt_export.py`) but as version 0 only,
+  has the optional k-of-k leaf and the key-path cold variant above, and `cold2`
+  exists in the keyring but is not used), fee estimation, miniscript, descriptor
+  support, a wallet, and a mainnet run. PSBT is implemented (`psbt_export.py`) but as version 0 only,
   and without derivation paths.
 * **The policy simulator is a model.** It reproduces Core's constants (25
   ancestors and descendants, 101 kvB descendant size, TRUC 2/1000 vB, sibling
@@ -708,8 +790,11 @@ domain-separated hash) in the `recipient` field instead of a sequential
 directory id. The relay resolves the pin to a scriptPubKey and refuses the
 blob if `recipient_tag(script) != recipient`; a malicious directory cannot
 re-map the same id to another script (see Hardening 3). The alert phone can
-also check the pin itself before signing. The pin keeps the recipient address
-out of the message but not the sender.
+also check the pin itself before signing. `bind_seq=True` mixes a per-
+transaction `seq` into the pin's salt so precomputed tables do not transfer,
+and `sas_code(spk)` gives a 6-digit / 3-word code for a one-time trusted
+comparison (Hardening Round 4c). The pin keeps the recipient address out of
+the message but not the sender.
 
 Payload version 2 has a 6-bit **fee code** (1 to 993 sat/vB) and returns the
 change to the funding script, so the fee is inside the signature and a small
@@ -748,13 +833,14 @@ Standard library only. Python 3.10 or newer.
 
 ```bash
 python3 test_vectors.py        # official BIP-340 / BIP-341 vectors, 66/66
-python3 vault_proto.py         # S1-S11: sizes, float cap, pinning, refresh cost,
-                               #         shape sensitivity, 2-of-2 leaf, fee-spike profiles
+python3 vault_proto.py         # S1-S14: sizes, float cap, pinning, refresh cost,
+                               #         shape sensitivity, k-of-k leaf, fee-spike profiles,
+                               #         zero-burn single cancel, key-path cancel
 python3 refresh_chain.py       # S9 + S12: the pre-signed refresh chain, profiles,
-                               #         batched child, multi-tower escalation (offline)
+                               #         batched child, multi-tower escalation, zero-burn (offline)
 python3 psbt_export.py         # the deposit, cancel, refresh and voucher PSBTs
 python3 smscodec.py            # sign a payment, print the SMS, verify it back
-python3 tests/run_tests.py     # everything: codec, vault, refresh, psbt, vectors (102/102)
+python3 tests/run_tests.py     # everything: codec, vault, refresh, psbt, vectors (110/110)
 python3 demo/gen_expect.py     # rewrite the demo's expectation block from Python
 python3 demo/check_demo_js.py  # the demo page, headless (needs the quickjs package)
 ```
@@ -783,7 +869,10 @@ python3 regtest_e2e_y9.py      # 8/8   Y9: 0-sat ephemeral-dust anchor, refresh 
 python3 regtest_e2e_hardening.py  # 13/13 H1-H3: 2-of-2 hot leaf, 7d/14d profiles,
                                #        batched child, multi-tower BIP-125 escalation
                                #        (its own node: it mines past block 4,000)
-python3 make_summary.py        # docs/regtest-fixed3-results.json (61/61), docs/signet-check-results.json
+sh run_regtest.sh regtest_e2e_zeroburn.py  # 13/13 Z1-Z3, K1: 0x83 cancel with tower
+                               #        change, BIP-125 replacement, no-tower CPFP self
+                               #        rescue, fee ladder, 3-of-3 leaf + key-path cancel
+python3 make_summary.py        # docs/regtest-fixed3-results.json (74/74), docs/signet-check-results.json
 ```
 
 Signet needs no coins and no sync for the first two tiers, and one faucet press
@@ -805,15 +894,19 @@ runs the scripts it is given in order and stops it again.
 btclib_min.py        secp256k1, BIP-340, BIP-341, BIP-342, BIP-350, transactions
 test_vectors.py      harness for the official vectors
 vault_proto.py       the note, the float, the scenarios, the policy model,
-                     VAULT_PROFILES / maintenance_cost(), the optional 2-of-2 hot leaf
+                     VAULT_PROFILES / maintenance_cost(), the k-of-k hot leaf,
+                     0x83 single cancels, tower change, tiered ladder, self-rescue,
+                     build_keypath_cancel() (110.5-vB key-path cold cancel)
 refresh_chain.py     the pre-signed refresh chain, the 1P1C push, chain_horizon(),
                      refresh_deadline(), the BIP-68 stage spacing and the tower rule,
-                     build_batched_child(), build_tower_cancel(), tower_availability()
+                     build_batched_child(), build_tower_cancel(), tower_availability(),
+                     single stage cancels and the zero-burn helpers
 psbt_export.py       BIP-174 PSBT v0 export/import, BIP-371 taproot fields,
                      sign-from-the-file and finalize
 psbt_node_check.py   the exported PSBTs in Bitcoin Core: decodepsbt, finalizepsbt,
                      and one cancel mined (P1-P6)
 smscodec.py          the 16-byte payload and the 80-byte blob, recipient_tag() pin
+                     with optional seq-bound dynamic salt, sas_code() bootstrap check
 regtest_e2e.py       real node on regtest
 signet_e2e.py        the flow on Signet: tb1p, signet mode, signet policy, faucet
                      coins; 240-sat deposit anchor, package-only refresh
@@ -824,6 +917,8 @@ regtest_e2e_refresh.py  the refresh chain on a real node (Y0-Y8)
 regtest_e2e_y9.py    Y9 on a real node: 0-sat anchor, bump ladder, BIP-68 spacing
 regtest_e2e_hardening.py  2-of-2 hot leaf, long-delay profiles, batched child,
                      multi-tower BIP-125 escalation on a real node (H1-H3)
+regtest_e2e_zeroburn.py  0x83 single cancel with tower change, no-tower CPFP
+                     self rescue, fee ladder, 3-of-3 leaf + key-path cancel (Z1-Z3, K1)
 regtest_diag_probe.py  the two policy questions asked before the design (P1-P3)
 make_summary.py      collects docs/*.json into the two summary files
 demo/                bx_vault_demo.html (the timetable, one file, no server),

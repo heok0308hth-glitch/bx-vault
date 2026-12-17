@@ -465,6 +465,120 @@ def test_recipient_pin_with_epoch_salt_round_trips_and_binds_the_salt():
         raise AssertionError("a blob verified under the wrong epoch salt")
 
 
+def test_dynamic_seq_salt_binds_the_transaction_seq_and_defeats_precomputed_tables():
+    """bind_seq=True mixes the transaction seq into the domain-separated salt:
+    the same recipient script under seq 1 and seq 2 pins differently, so a
+    2**32 table precomputed for one seq cannot be replayed against another.
+    The blob stays 80 bytes / 111 characters (0 bits added on the wire)."""
+    import struct
+    spk = recipient_spk()
+    base = C.recipient_tag(spk)
+    t1 = C.recipient_tag(spk, seq=1, bind_seq=True)
+    t2 = C.recipient_tag(spk, seq=2, bind_seq=True)
+    assert base != t1 and t1 != t2
+    assert C.recipient_tag(spk, seq=1, bind_seq=True) == t1          # deterministic
+    assert C.recipient_tag(spk, seq=1, bind_seq=False) == base        # opt-in
+
+    # the exact construction, pinned independently of the helper
+    ds = C.dynamic_salt(b"epoch-x", 7)
+    assert ds == struct.pack(">I", 7) + b"epoch-x" + struct.pack(">I", 7)
+    want = int.from_bytes(
+        B.tagged_hash("bx1/recipient", struct.pack(">I", len(ds)) + ds + spk)[:4], "big")
+    assert C.recipient_tag(spk, b"epoch-x", seq=7, bind_seq=True) == want
+    for bad in (-1, 1 << 32):
+        try:
+            C.recipient_tag(spk, seq=bad, bind_seq=True)
+        except C.CodecError:
+            pass
+        else:
+            raise AssertionError("seq out of range accepted: %r" % (bad,))
+
+    # a deterministic per-transaction seq from the funding outpoint
+    txid0 = B.sha256(b"smscodec/test/seq-outpoint")
+    assert C.seq_for_outpoint(txid0, 0) == C.seq_for_outpoint(txid0, 0)
+    assert 0 <= C.seq_for_outpoint(txid0, 0) < (1 << 32)
+    assert C.seq_for_outpoint(txid0, 0) != C.seq_for_outpoint(txid0, 1)
+
+    # full round trip under bind_seq against a seq-bound directory
+    seckey, directory, txid = build_directory()
+    seq = C.seq_for_outpoint(txid, VOUT)
+    tag = C.recipient_tag(spk, seq=seq, bind_seq=True)
+    assert tag != RECIPIENT
+    bound = C.DictDirectory(prevouts=directory.prevouts, recipients={tag: spk},
+                            bind_seq=True, seq=seq)
+    payload = C.make_payload(confirm_height=HEIGHT, pos_in_block=POS, vout=VOUT,
+                             recipient_spk=spk, amount_sat=1_900_000,
+                             seq=seq, bind_seq=True)
+    assert payload["recipient"] == tag
+    blob = C.sign(payload, bound, seckey)
+    assert len(blob) == C.BLOB_BYTES == 80
+    assert len(C.armor(blob)) == 111
+    assert C.verify(blob, bound) == payload
+    assert C.decode_text(C.armor(blob), bound) == payload
+    assert C.build_signed_tx(blob, bound).vsize() > 0
+
+    # a directory on another seq rejects the same blob before any signature check
+    wrong = C.DictDirectory(prevouts=directory.prevouts, recipients={tag: spk},
+                            bind_seq=True, seq=seq + 1)
+    for fn, label in ((lambda: C.expand_tx(payload, wrong), "expand_tx"),
+                      (lambda: C.verify(blob, wrong), "verify"),
+                      (lambda: C.build_signed_tx(blob, wrong), "build_signed_tx"),
+                      (lambda: C.sign(payload, wrong, seckey), "sign")):
+        try:
+            fn()
+        except C.CodecError as exc:
+            assert "pin mismatch" in str(exc), (label, exc)
+        else:
+            raise AssertionError("%s accepted the blob under another seq" % label)
+
+    # explicit seq/bind_seq arguments work even on a directory without them
+    plain = C.DictDirectory(prevouts=directory.prevouts, recipients={tag: spk})
+    assert C.verify(blob, plain, seq=seq, bind_seq=True) == payload
+    try:
+        C.verify(blob, plain, seq=seq + 1, bind_seq=True)
+    except C.CodecError as exc:
+        assert "pin mismatch" in str(exc), exc
+    else:
+        raise AssertionError("a blob verified under the wrong explicit seq")
+
+
+def test_sas_code_checks_the_recipient_once_out_of_band():
+    """The one-time bootstrap helper: a 6-digit or 3-word code derived from a
+    separate domain, for a human to compare once over a trusted channel."""
+    import struct
+    spk = recipient_spk()
+    code = C.sas_code(spk)
+    assert isinstance(code, str) and len(code) == 6 and code.isdigit()
+    want = "%06d" % (int.from_bytes(
+        B.tagged_hash("bx1/sas", struct.pack(">I", 0) + spk)[:3], "big") % 1_000_000)
+    assert code == want
+    assert C.sas_code(spk) == code                                # deterministic
+    assert C.sas_code(spk, b"epoch-1") != code                    # salt rotates it
+    other = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(B.sha256(b"smscodec/test/other")), None)[0])
+    assert C.sas_code(other) != code
+
+    words = C.sas_code(spk, word_form=True)
+    parts = words.split(" ")
+    assert len(parts) == 3 and all(p in C.SAS_WORDS for p in parts)
+    digest = B.tagged_hash("bx1/sas", struct.pack(">I", 0) + spk)
+    assert words == " ".join(C.SAS_WORDS[b] for b in digest[3:6])
+    assert C.sas_code(spk, word_form=True) == words
+    assert C.sas_code(other, word_form=True) != words
+
+    # seq binding also rotates the SAS code
+    assert C.sas_code(spk, seq=5, bind_seq=True) != C.sas_code(spk, seq=6, bind_seq=True)
+    ds = C.dynamic_salt(b"", 5)
+    want_seq = "%06d" % (int.from_bytes(
+        B.tagged_hash("bx1/sas", struct.pack(">I", len(ds)) + ds + spk)[:3], "big") % 1_000_000)
+    assert C.sas_code(spk, seq=5, bind_seq=True) == want_seq
+    try:
+        C.sas_code(b"")
+    except C.CodecError:
+        pass
+    else:
+        raise AssertionError("an empty scriptPubKey produced a SAS code")
+
+
 # --------------------------------------------------------------------------- #
 CASES = [
     test_layout_is_exactly_full,
@@ -493,6 +607,8 @@ CASES = [
     test_malicious_directory_cannot_swap_the_script_behind_the_same_id,
     test_sequential_directory_id_is_no_longer_accepted,
     test_recipient_pin_with_epoch_salt_round_trips_and_binds_the_salt,
+    test_dynamic_seq_salt_binds_the_transaction_seq_and_defeats_precomputed_tables,
+    test_sas_code_checks_the_recipient_once_out_of_band,
 ]
 
 

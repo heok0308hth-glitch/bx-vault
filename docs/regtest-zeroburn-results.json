@@ -1,0 +1,125 @@
+{
+ "tests": [
+  {
+   "name": "Z1a tower A attaches a 10,000-sat UTXO to a SIGHASH_SINGLE|ANYONECANPAY cancel, pays 2,000 sat and gets 8,000 sat change back (no full-UTXO burn)",
+   "ok": true,
+   "detail": "vsize=238, fee=2000 sat (8.40 sat/vB) vs the old ANYONECANPAY|ALL shape that sent all 10,000 sat to the fee; cold sig 0x83 same=True; output0=1000000 sat cold, output1=8000 sat tower; allowed=True, in mempool=True"
+  },
+  {
+   "name": "Z1b tower B replaces A by BIP-125 with the same cold signature (10,000-sat UTXO, 9,000 sat fee, 1,000 sat change)",
+   "ok": true,
+   "detail": "vsize=238 (same as A=238), fee=9000 sat (37.82 sat/vB, +7000 over A); cold sig same=True; allowed=True; send=True err=None; B in mempool=True, A evicted=True"
+  },
+  {
+   "name": "Z1c the replacement confirms: single cancel returns the note to cold and B's change to B (10,000-sat UTXO, only 9,000 sat spent)",
+   "ok": true,
+   "detail": "txid 6546f35012b3d85b..., conf=1, spends note 4e2c503d21965e49:0; output0=1,000,000 sat -> cold, output1=1,000 sat -> tower B; fee=9000 sat"
+  },
+  {
+   "name": "Z2a no tower: the 0-fee cancel with a 0-sat P2A anchor is refused alone, and the 1P1C package [cancel, child] is accepted",
+   "ok": true,
+   "detail": "cancel 150 vB (base fee 0, output0=1,000,000 sat cold, output1=0 sat P2A) alone allowed=False (min relay fee not met); child 153 vB carries the anchor input (41 vB, witness empty) + backup UTXO; package 303 vB, fee 400 sat = 1.32 sat/vB; package_msg=success  err=None"
+  },
+  {
+   "name": "Z2b the no-tower self-rescue package mines: full note back to cold, 9,600 sat change to the backup key",
+   "ok": true,
+   "detail": "cancel conf=1, child conf=1; child spends cancel:1 (the P2A anchor); output0=1,000,000 sat cold, child change=9,600 sat backup (backup UTXO 10,000 - 400 fee)"
+  },
+  {
+   "name": "Z3a three pre-signed SIGHASH_SINGLE|ANYONECANPAY cancels at 2/10/50 sat/vB: each is accepted and the higher one replaces the previous by BIP-125",
+   "ok": true,
+   "detail": "tier 2.0 sat/vB fee 274 sat/137 vB allowed=True in mem=True; tier 10.0 sat/vB fee 1370 sat/137 vB allowed=True in mem=True; tier 50.0 sat/vB fee 6850 sat/137 vB allowed=True in mem=True; same note outpoint=True"
+  },
+  {
+   "name": "Z3b the top rung (50 sat/vB) confirms and returns note_value - its embedded fee to cold",
+   "ok": true,
+   "detail": "txid 0cb9f9f74a66a29e..., conf=1, output0=993,150 sat (note 1,000,000 - fee 6850 sat = 50.0 sat/vB), cold spk matches=True"
+  },
+  {
+   "name": "K1a 3-of-3 delayed spend verifies offline (188 vB) and is refused before the delay (non-BIP68-final)",
+   "ok": true,
+   "detail": "hc=629, tip=730, self-verify=True, vsize=188, allowed=False, reason=non-BIP68-final"
+  },
+  {
+   "name": "K1b 3-of-3 spend with all three signatures is accepted at tip hc+143 (CSV boundary)",
+   "ok": true,
+   "detail": "tip hc+143: allowed=True, vsize=188"
+  },
+  {
+   "name": "K1c the node's script check refuses a 3-of-3 spend carrying only two signatures",
+   "ok": true,
+   "detail": "witness has 2 sigs at tip hc+143: allowed=False, reason=mempool-script-verify-flag-failed (Operation not valid with the current stack size)"
+  },
+  {
+   "name": "K1d the node's script check refuses a 3-of-3 spend whose third signature is from the wrong key",
+   "ok": true,
+   "detail": "third sig by the wrong key at tip hc+143: allowed=False, reason=mempool-script-verify-flag-failed (Invalid Schnorr signature)"
+  },
+  {
+   "name": "K1e the 3-of-3 delayed spend confirms on chain (three keys paid on chain)",
+   "ok": true,
+   "detail": "txid dd6dad22581fce78..., conf=1, vsize=188 vB, output -> merchant spk=True"
+  },
+  {
+   "name": "K1f the key-path cold cancel (111 vB, 1-in/1-out, no CSV) is accepted right after the deposit, mines, and gives f* = 111/188 = 0.590",
+   "ok": true,
+   "detail": "deposit at 876, vsize=111, allowed=True, send=True err=None; conf=1, output=999,500 sat to cold; f*=0.590 (3-of-3 theft 188 vB; cold-leaf cancel 137 vB would be 0.729)"
+  }
+ ],
+ "core_version": "/Satoshi:32.1.0/",
+ "measurements": {
+  "z1_tower_change": {
+   "single_cancel_vsize": 137,
+   "single_cancel_hash_type": 131,
+   "tower_a_vsize": 238,
+   "tower_a_fee": 2000,
+   "tower_a_change": 8000,
+   "tower_b_vsize": 238,
+   "tower_b_fee": 9000,
+   "tower_b_change": 1000,
+   "same_cold_signature": true,
+   "replaced": true
+  },
+  "z2_self_rescue": {
+   "cancel_vsize": 150,
+   "child_vsize": 153,
+   "package_vsize": 303,
+   "fee_sats": 400,
+   "feerate": 1.32,
+   "change_sats": 9600,
+   "cancel_alone_allowed": false,
+   "package_ok": true
+  },
+  "z3_tiered_ladder": {
+   "tiers": [
+    {
+     "fee_rate": 2.0,
+     "fee_sats": 274,
+     "vsize": 137,
+     "txid": "54e9a8a6566a48b6f83500c3d124d9603708a960d9703b911cfa0bcebc07b457"
+    },
+    {
+     "fee_rate": 10.0,
+     "fee_sats": 1370,
+     "vsize": 137,
+     "txid": "2acbd1ca79c25653c72bd15565f7c4b170b1a492a9b0e6cb94862679fa61e624"
+    },
+    {
+     "fee_rate": 50.0,
+     "fee_sats": 6850,
+     "vsize": 137,
+     "txid": "0cb9f9f74a66a29e77fdd53c4f237531a82f0c32e812bd901fd3d87e3ca6113d"
+    }
+   ],
+   "all_replaced_in_order": true
+  },
+  "k1_3of3_keypath": {
+   "hot_script_hex": "029000b275209bb8dd1b08f57dcc095bdff00455cdb9203f8e3113159acafb36d9bd943e7f4bad20563c4d5b5f30ecd5762ce0f18a9565e868155c953b752669a7dca76ed62f3f6aad20957d860fae8bdb3806a9d7adb341447c50cafb8a20f802757e25dd353df91a64ac",
+   "theft_vsize": 188,
+   "keypath_cancel_vsize": 111,
+   "f_star": 0.59,
+   "hc": 629,
+   "accepted_tip": 877
+  }
+ }
+}
