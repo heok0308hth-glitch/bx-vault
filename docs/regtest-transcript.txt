@@ -16,7 +16,7 @@ Bitcoin Core: /Satoshi:32.1.0/ / note address (regtest): bcrt1p89qavlew8f23d6t39
   ✓ T1c C0 (the deposit's own cancel) accepted by the node
       spends b''9152dc9c2583bb9bc05b744f39aa655ca8c5e41f9cfe34d1eddcfda6b412b38a:0, self-verify=True, allowed=True, vsize=137, reason=-
   ✓ T1d C0 confirmed - the funds are back with the cold key
-      txid 6ec89c55b183a7a79ed999eddbc558a44c0c7d44f12b25e46a5e7a98ce35830c / confirmations=1 / vsize=137
+      txid c61ad6512860201cf79d1086d7c3e670dba44d8723c603b4a5caaa0cafb9cc73 / confirmations=1 / vsize=137
   ✓ T2 delayed spend before maturity rejected (non-BIP68-final)
       self-verify(signature)=True, allowed=False, reason=non-BIP68-final
   ✓ T2b same transaction accepted after 144 blocks

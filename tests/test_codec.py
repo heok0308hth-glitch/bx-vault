@@ -24,6 +24,19 @@ HEIGHT, POS, VOUT = C.EPOCH_BASE_HEIGHT + 80_415, 1_337, 3
 FUNDING_VALUE = 2_000_000
 
 
+def _recipient_seckey() -> bytes:
+    return B.sha256(b"smscodec/test/recipient")
+
+
+def recipient_spk() -> bytes:
+    rec_key, _ = B.taproot_tweak(B.xonly_pubkey(_recipient_seckey()), None)
+    return B.p2tr_scriptpubkey(rec_key)
+
+
+# The 32-bit `recipient` field is the scriptPubKey pin, not a sequential id.
+RECIPIENT = C.recipient_tag(recipient_spk())
+
+
 # --------------------------------------------------------------------------- #
 # Fixtures
 # --------------------------------------------------------------------------- #
@@ -33,21 +46,17 @@ def build_directory():
     out_key, _ = B.taproot_tweak(B.xonly_pubkey(seckey), None)
     funding_spk = B.p2tr_scriptpubkey(out_key)
 
-    rec_seckey = B.sha256(b"smscodec/test/recipient")
-    rec_key, _ = B.taproot_tweak(B.xonly_pubkey(rec_seckey), None)
-    rec_spk = B.p2tr_scriptpubkey(rec_key)
-
     txid = B.sha256d(b"smscodec/test/funding")
     directory = C.DictDirectory(
         prevouts={(HEIGHT, POS, VOUT): (txid, B.TxOut(FUNDING_VALUE, funding_spk))},
-        recipients={9_001: rec_spk},
+        recipients={RECIPIENT: recipient_spk()},
     )
     return seckey, directory, txid
 
 
 def sample_payload(**over):
     payload = C.make_payload(confirm_height=HEIGHT, pos_in_block=POS, vout=VOUT,
-                             recipient=9_001, amount_sat=1_900_000)
+                             recipient=RECIPIENT, amount_sat=1_900_000)
     payload.update(over)
     return payload
 
@@ -200,7 +209,7 @@ def test_relay_fee_floor_is_applied():
 
 def test_unknown_outpoint_and_recipient():
     seckey, directory, _txid = build_directory()
-    for over in ({"pos_in_block": 1_338}, {"vout": 4}, {"recipient": 9_002},
+    for over in ({"pos_in_block": 1_338}, {"vout": 4}, {"recipient": RECIPIENT ^ 1},
                  {"height_delta": 1}):
         payload = sample_payload(**over)
         try:
@@ -250,7 +259,7 @@ def test_amount_above_funding_output_is_refused():
 
 def v2_payload(**over):
     payload = C.make_payload(confirm_height=HEIGHT, pos_in_block=POS, vout=VOUT,
-                             recipient=9_001, amount_sat=50_000, fee_rate=10)
+                             recipient=RECIPIENT, amount_sat=50_000, fee_rate=10)
     payload.update(over)
     return payload
 
@@ -355,6 +364,108 @@ def test_dearmor_is_strict():
 
 
 # --------------------------------------------------------------------------- #
+# Recipient pin: the 32-bit field is recipient_tag(scriptPubKey), not a
+# sequential directory index. A directory that re-maps the same id to another
+# scriptPubKey is refused before any signature is checked.
+# --------------------------------------------------------------------------- #
+def test_recipient_tag_is_the_domain_separated_script_pin():
+    import struct
+    spk = recipient_spk()
+    tag = C.recipient_tag(spk)
+    assert isinstance(tag, int) and 0 <= tag < (1 << 32)
+    assert tag == RECIPIENT
+    # the exact construction, pinned independently of the helper
+    want = int.from_bytes(B.tagged_hash("bx1/recipient", struct.pack(">I", 0) + spk)[:4], "big")
+    assert tag == want
+    assert C.recipient_tag(spk) == tag                       # deterministic
+    assert C.recipient_tag(spk, b"epoch-1") == int.from_bytes(
+        B.tagged_hash("bx1/recipient", struct.pack(">I", 7) + b"epoch-1" + spk)[:4], "big")
+    assert C.recipient_tag(spk, b"epoch-1") != tag           # salt rotates the pin
+    other = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(B.sha256(b"other")), None)[0])
+    assert C.recipient_tag(other) != tag
+    assert len({C.recipient_tag(B.p2tr_scriptpubkey(B.taproot_tweak(
+        B.xonly_pubkey(B.sha256(b"k%d" % i)), None)[0])) for i in range(20)}) == 20
+    try:
+        C.recipient_tag(b"")
+    except C.CodecError:
+        pass
+    else:
+        raise AssertionError("an empty scriptPubKey produced a pin")
+
+
+def test_malicious_directory_cannot_swap_the_script_behind_the_same_id():
+    """The negative test the review asked for: the directory returns a different
+    scriptPubKey for the same 32-bit recipient field. expand_tx / sign / verify
+    must refuse it on the pin mismatch, before any signature is checked."""
+    seckey, directory, _txid = build_directory()
+    payload = sample_payload()
+    blob = C.sign(payload, directory, seckey)
+    assert len(blob) == 80 and len(C.armor(blob)) == 111
+    assert payload["recipient"] == RECIPIENT
+
+    attacker_sk = B.sha256(b"smscodec/test/attacker")
+    attacker_spk = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(attacker_sk), None)[0])
+    assert C.recipient_tag(attacker_spk) != RECIPIENT
+    # same id -> attacker script
+    hostile = C.DictDirectory(
+        prevouts=directory.prevouts,
+        recipients={RECIPIENT: attacker_spk},
+    )
+    for fn, label in ((lambda: C.expand_tx(payload, hostile), "expand_tx"),
+                      (lambda: C.verify(blob, hostile), "verify"),
+                      (lambda: C.build_signed_tx(blob, hostile), "build_signed_tx"),
+                      (lambda: C.sign(payload, hostile, seckey), "sign")):
+        try:
+            fn()
+        except C.CodecError as exc:
+            assert "pin mismatch" in str(exc), (label, exc)
+        else:
+            raise AssertionError("%s accepted a swapped recipient script" % label)
+    # the honest directory still works
+    assert C.verify(blob, directory) == payload
+
+
+def test_sequential_directory_id_is_no_longer_accepted():
+    """The old shape (recipient = 1, 2, 3...) is exactly the attack: the phone
+    cannot tell which script id 1 names. Such a payload is refused now, even if
+    the directory maps id 1 to a real scriptPubKey."""
+    seckey, directory, _txid = build_directory()
+    sequential = C.DictDirectory(prevouts=directory.prevouts, recipients={1: recipient_spk()})
+    payload = C.make_payload(confirm_height=HEIGHT, pos_in_block=POS, vout=VOUT,
+                             recipient=1, amount_sat=1_900_000)
+    try:
+        C.sign(payload, sequential, seckey)
+    except C.CodecError as exc:
+        assert "pin mismatch" in str(exc), exc
+    else:
+        raise AssertionError("a sequential recipient id was accepted as a script pin")
+
+
+def test_recipient_pin_with_epoch_salt_round_trips_and_binds_the_salt():
+    seckey, directory, _txid = build_directory()
+    spk = recipient_spk()
+    salt = b"bx1-epoch-2026Q4"
+    tag = C.recipient_tag(spk, salt)
+    assert tag != RECIPIENT
+    salted = C.DictDirectory(prevouts=directory.prevouts, recipients={tag: spk}, epoch_salt=salt)
+    payload = C.make_payload(confirm_height=HEIGHT, pos_in_block=POS, vout=VOUT,
+                             recipient_spk=spk, amount_sat=1_900_000, epoch_salt=salt)
+    assert payload["recipient"] == tag
+    blob = C.sign(payload, salted, seckey)
+    assert len(blob) == 80 and len(C.armor(blob)) == 111
+    assert C.verify(blob, salted) == payload
+    assert C.decode_text(C.armor(blob), salted) == payload
+    # the same id under a different salt is a different script binding
+    wrong_salt = C.DictDirectory(prevouts=directory.prevouts, recipients={tag: spk}, epoch_salt=b"")
+    try:
+        C.verify(blob, wrong_salt)
+    except C.CodecError as exc:
+        assert "pin mismatch" in str(exc), exc
+    else:
+        raise AssertionError("a blob verified under the wrong epoch salt")
+
+
+# --------------------------------------------------------------------------- #
 CASES = [
     test_layout_is_exactly_full,
     test_roundtrip_random,
@@ -378,6 +489,10 @@ CASES = [
     test_v2_dust_change_goes_to_fee,
     test_v2_every_single_bit_flip_is_rejected,
     test_dearmor_is_strict,
+    test_recipient_tag_is_the_domain_separated_script_pin,
+    test_malicious_directory_cannot_swap_the_script_behind_the_same_id,
+    test_sequential_directory_id_is_no_longer_accepted,
+    test_recipient_pin_with_epoch_salt_round_trips_and_binds_the_salt,
 ]
 
 

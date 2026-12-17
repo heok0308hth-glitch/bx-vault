@@ -44,6 +44,11 @@ leaf[0] hot  : <144> OP_CSV OP_DROP <HOT> OP_CHECKSIG    spendable after 144 blo
 leaf[1] cold : <COLD> OP_CHECKSIG                       spendable immediately
 ```
 
+The delay is a profile parameter (`VaultNote(delay=144 | 1008 | 2016)`, see
+Hardening below), and the hot leaf has an optional 2-of-2 form,
+`<delay> OP_CSV OP_DROP <HOT_A> OP_CHECKSIGVERIFY <HOT_B> OP_CHECKSIG`
+(`VaultNote(hot_keys=[...])`), which makes the thief pay for two keys.
+
 Three decisions follow from the measurements below.
 
 **The delay sits on the hot leaf only.** If the thief had a key path, his
@@ -52,7 +57,9 @@ spend would be 110.5 vB against the cancel's 137 vB and no bid could win
 pays for his own branch: 138 vB against 137 vB, so `f* = 0.993`, and a defender
 willing to burn 99.3% of the note wins at equal total fee. That is still not a
 defence, because the thief picks his own shape after the cancel is signed (S8
-below). An earlier version called the 1.24 case "Revault-shaped"; it is not,
+below); the optional 2-of-2 hot leaf raises the thief's spend to 163 vB and
+lowers `f*` to 0.840 (Hardening below), which lowers but does not remove the
+auction. An earlier version called the 1.24 case "Revault-shaped"; it is not,
 because Revault's manager spend is a P2WSH script with a CSV.
 
 **The delay counts from confirmation.** Once a note is older than the delay,
@@ -70,7 +77,10 @@ cancel spends the note directly, so the atomicity problem above does not arise.
 One signature, one transaction, one input. And because that signature is
 `SIGHASH_ANYONECANPAY|ALL`, a tower can attach its own UTXO to raise the fee
 without invalidating it, which means the cancel can be distributed at zero fee.
-Revault's cancel and emergency transactions used the same flag.
+Revault's cancel and emergency transactions used the same flag. The cancel's
+nSequence is `0xFFFFFFFD` (BIP-68 off because the cold leaf has no CSV, BIP-125
+opt-in), so a second tower can replace a low-fee cancel with a higher-fee one
+and the same cold signature (Hardening 2).
 
 The float is separate: a voucher output spendable by the hot key alone, capped
 at 1% of the note. A stolen hot key loses the float and nothing else while
@@ -119,13 +129,18 @@ the chain.
 | refresh `Ri`, v3, 0 fee, note + P2A(0) | 150 | 0 |
 | anchor child, v3, P2A + phone UTXO | 153 | 303 sat at 1 sat/vB |
 | the 1P1C package | 303 | 1.00 sat/vB |
+| batched child: anchor input added to a v3 payment | +41 | payment 196 vB vs 155 vB alone |
+| refresh share with the batched child | 191 | 150 + 41 |
 
 Measured on Core 32.1 regtest (`regtest_e2e_refresh.py` 13/13,
-`regtest_e2e_y9.py` 8/8): the chain is signed against a deposit txid that is not
-yet in any mempool; `submitpackage` returns `success` with no cold signature;
-`R1` and then `R2` mine under exactly the txids the cold key signed; the note is
-still the same scriptPubKey and the same value; and every stage's cancel is
-accepted without a new signature.
+`regtest_e2e_y9.py` 8/8, `regtest_e2e_hardening.py` H3a): the chain is signed
+against a deposit txid that is not yet in any mempool; `submitpackage` returns
+`success` with no cold signature; `R1` and then `R2` mine under exactly the
+txids the cold key signed; the note is still the same scriptPubKey and the same
+value; and every stage's cancel is accepted without a new signature. Folding
+the anchor input into a payment the phone was making anyway (batched child,
+H3a) was also accepted as a 1P1C package and mined, for 191 vB of refresh
+share instead of 303.
 
 Four constraints the node states rather than implies.
 
@@ -201,18 +216,20 @@ verified.
 | deposit, v3, 1 in / 4 out (note + 2 vouchers + P2A) | 210 |
 | pre-signed refresh, v3, 0 fee, note + P2A anchor | 150 |
 | anchor child for the refresh, v3, P2A + phone UTXO | 153 |
-| pre-signed cancel, cold leaf, 1 in / 1 out | 137 |
+| pre-signed cancel, cold leaf, 1 in / 1 out (nSequence 0xFFFFFFFD) | 137 |
 | cancel with a tower fee input attached | 195 |
 | voucher spend, hot key, no delay | 129 |
 | sweep / refresh, cold to a new note | 137 |
-| delayed-hot spend, sequence 144 | 138 |
+| delayed-hot spend, 1-of-1 hot leaf, sequence 144 | 138 |
+| delayed-hot spend, 2-of-2 hot leaf, sequence 144 | 163 |
+| batched refresh child: anchor input added to a v3 payment | +41 (payment 196) |
 
 `test_vectors.py` checks the implementation against the official vectors rather
 than against itself: BIP-340 19/19 (including 8 byte-exact signature
 reproductions), BIP-341 scriptPubKey 7/7, key-path sigMsg and sighash 7/7,
 witness bytes 7/7, plus tree and control-block consistency, 66/66 in all.
-`tests/run_tests.py` runs it together with both test modules: 91/91 (codec 22,
-vault 14, refresh 25, psbt 30, plus the vectors and the conformance set).
+`tests/run_tests.py` runs it together with both test modules: 102/102 (codec 26,
+vault 16, refresh 30, psbt 30, plus the vectors and the conformance set).
 
 `tests/test_conformance.py` checks the five taproot rules a verifier written
 from the same code as the signer gets wrong: a 65-byte key-path signature with
@@ -235,10 +252,13 @@ below.
 round was missing: the CSV boundary, the real post-maturity race, the thief's
 pinning child, and the pre-signed refresh chain. `regtest_e2e_y9.py` adds the
 three the second review was missing: a 0-sat ephemeral-dust anchor that really
-confirms (8/8 in `docs/regtest-y9-transcript.txt`, with the bump ladder and the BIP-68 stage spacing). Transcripts
-and result files are in `docs/`; `python3 make_summary.py` collects them into
-`docs/regtest-fixed3-results.json` (48/48 on the node) so the numbers below have
-one file behind them.
+confirms (8/8 in `docs/regtest-y9-transcript.txt`, with the bump ladder and the BIP-68 stage spacing). `regtest_e2e_hardening.py` adds the three hardening
+paths on the node: the 2-of-2 hot leaf, the 7-day / 14-day profiles, the
+batched refresh child, and multi-tower BIP-125 escalation (13/13 in
+`docs/regtest-hardening-transcript.txt`). Transcripts and result files are in
+`docs/`; `python3 make_summary.py` collects them into
+`docs/regtest-fixed3-results.json` (61/61 on the node: 15 + 6 + 13 + 8 + 6 + 13)
+so the numbers below have one file behind them.
 
 ### The four defects review v3 found
 
@@ -313,25 +333,207 @@ deposit and cancel POSTed to `/tx` came back
 parsed both and refused them at the input lookup, which is the right answer for
 transactions whose coins do not exist yet. Replies in `docs/signet-broadcast-*.json`.
 
+## Hardening the three limits
+
+Three critiques of the design are answered in code and on a Core 32.1 node; the
+limits that remain are stated after each one.
+
+### 1. Fee-spike maintenance: profiles and a batched refresh child
+
+`vault_proto.py` now carries three named profiles (`VAULT_PROFILES`):
+
+| profile | delay | refresh | spacing | refreshes/yr | window W |
+|---|---|---|---|---|---|
+| standard | 144 (1 d) | 72 (12 h) | 72 | 730.0 | 72 blocks |
+| weekly | 1008 (7 d) | 504 (3.5 d) | 504 | 104.3 | 504 blocks |
+| biweekly | 2016 (14 d) | 1008 (7 d) | 1008 | 52.1 | 1008 blocks |
+
+`vault_profile(name)` derives `min_spacing = refresh` (the strong setting: a
+stolen chain cannot burn faster than the horizon it was built for), the
+one-year stage count (730 / 105 / 53) and the window. `maintenance_cost(
+refresh_blocks, feerate=...)` returns per-refresh vB and annual vB/sat/USD for
+both modes. `build_chain_for_profile(...)` builds and signs a chain for the
+profile's long-delay note; `build_batched_child(...)` builds the payment that
+carries the anchor input.
+
+| mode | vB per refresh | detail |
+|---|---|---|
+| 1P1C package (R_i + child) | 303 | 150 (R_i) + 153 (child) |
+| batched child | 191 | 150 (R_i) + 41 (anchor input inside a v3 payment) |
+
+The batched child adds the 0-sat P2A anchor as one more input to a payment the
+phone was making anyway (41 vB = 32 txid + 4 vout + 1 scriptSig length + 4
+sequence), so there is no separate 153-vB child and no second change output:
+112 vB (37.0%) less per refresh; the payment is 196 vB against 155 vB alone.
+
+| profile | package sat/yr at 100 sat/vB | batched sat/yr | vs standard package |
+|---|---|---|---|
+| standard | 22,119,000 | 13,943,000 | -37.0% |
+| weekly | 3,159,857 | 1,991,857 | -91.0% |
+| biweekly | 1,579,929 | 995,929 | -95.5% |
+
+At 1 sat/vB the package rows are 221,190 / 31,599 / 15,799 sat/yr (batched:
+139,430 / 19,919 / 9,959). Evidence: S10 (the table), S12 (signed chains for
+all three profiles, verified cancels, batched vsize = +41), five new tests in
+`tests/test_refresh.py`, and on Core 32.1: H3a packages `[R1, batched payment]`
+and mines it (payment 196 vB, anchor input 41 vB over a 155-vB payment, note
+value 1,000,000 sat unchanged); H2 proves a 7-day note is refused before CSV
+1008 and accepted at tip `hc+1007`, a 14-day note before 2016 and accepted at
+`hc+2015`, and the weekly-profile chain with spacing 504 packages and confirms
+with no cold signature.
+
+What this does not fix: a long spike still costs real money - the 14-day
+profile with the batched child is about 996k sat/yr at 100 sat/vB (1.58M sat/yr
+as a package), and 1.0M sat is 0.01 BTC. The trade-off is real: a longer delay
+keeps the hot leaf locked longer and widens the exposure window in blocks
+(504 / 1,008), and the cold key must re-sign a new chain once per horizon. The
+float-only mode (cold approval + 1% vouchers) still costs nothing to refresh
+and remains the default for ordinary users.
+
+### 2. The fee race and watchtower availability
+
+**(a) Optional 2-of-2 hot leaf.** `VaultNote(hot_keys=[pk_a, pk_b])` builds
+`<delay> OP_CSV OP_DROP <A> OP_CHECKSIGVERIFY <B> OP_CHECKSIG`; the witness is
+`[sig_b, sig_a, script, control]`. A thief holding both hot keys now pays for
+both on chain:
+
+| shape | 1-of-1 theft | f* (cancel 137 vB) | 2-of-2 theft | f* |
+|---|---|---|---|---|
+| P2TR output (43 B) | 138 vB | 0.993 | 163 vB | 0.840 |
+| v0 output (22 B) | 126 vB | 1.087 (no bid wins) | 151 vB | 0.907 |
+
+So with a 2-of-2 hot leaf the cancel can outbid a single-note thief in every
+shape measured, at 84-91% of the note instead of 99.3% or impossible (S11).
+`tests/test_vault.py` checks both signatures verify, one signature or a wrong
+second key is rejected, and BIP-68 still gates the spend. On Core 32.1
+(`regtest_e2e_hardening.py` H1a-H1e): before the delay the node says
+`non-BIP68-final`; at tip `hc+143` the both-key spend is accepted (163 vB) and
+mined; one signature alone is refused with `mempool-script-verify-flag-failed
+(Operation not valid with the current stack size)` and a wrong second key with
+`(Invalid Schnorr signature)`.
+
+**(b) Multi-tower BIP-125 escalation.** Every pre-signed cancel
+(`build_cancel`, `build_stage_cancels`, `cancel_psbt`) now carries
+nSequence `0xFFFFFFFD`: BIP-68 is disabled (the cold leaf has no CSV) and the
+transaction opts into BIP-125; a tower's fee input carries the same sequence so
+it too can be replaced. `build_tower_cancel(cancel, tower_utxo, tower_sk)`
+copies the cold witness byte for byte (ANYONECANPAY|ALL commits to the note
+input and the single output, not to other inputs) and signs the tower's
+key-path input with SIGHASH_ALL. There is no change output: the signed output's
+value is fixed, so the tower UTXO's value is added to the fee in full;
+`tower_fee_utxo_value(rate, vsize, embedded_fee)` computes the UTXO.
+
+On Core 32.1 (H3b-H3e): C1 is 137 vB with nSequence `0xfffffffd` and a 500-sat
+embedded fee and is accepted; tower A attaches a 1450-sat UTXO -> 195 vB, fee
+1950 sat = 10.0 sat/vB, broadcast; tower B attaches a 9250-sat UTXO -> 195 vB,
+fee 9750 sat = 50.0 sat/vB, with the *same* cold signature, and
+`sendrawtransaction` replaces A's cancel by BIP-125 (B in the mempool, A
+evicted); the replacement mines and returns 999,500 sat of the 1,000,000-sat
+note to the cold wallet. Core 32.1's `getmempoolentry` no longer prints a
+`bip125-replaceable` field; the successful replacement is the node's answer,
+and the input sequences are checked as the opt-in condition.
+
+**(c) Availability.** K independent towers hold the identical pre-signed C_i and
+do not have to agree; the vault is unprotected only if all K are unreachable
+in the window: `tower_availability(K, u) = 1 - (1 - u)^K` (`refresh_chain.py`).
+At a single-tower uptime of 0.90, K=1 is 90.0% and K=3 is 99.9%; at 0.99, K=3
+is 99.9999%. S12 records the table.
+
+**What remains impossible under today's consensus.** Multi-tower availability is
+raised, not made 1: if all K towers are down or unreachable for the whole
+window and nobody else broadcasts the cancel, the BIP-68 delay expires and the
+thief's delayed-hot spend is valid. Miner censorship is likewise outside the
+script: consensus cannot force a miner to include the cancel (or the refresh);
+a miner that ignores it can let a mature thief spend confirm while the cancel
+is relayed. Neither 2-of-2 nor RBF changes that. Each tower also burns its own
+fee UTXO (no change output), so towers need a funded fee wallet and an
+incentive; a tower holding the signed chain still has a liveness veto (N4), and
+RBF escalation only works if the newer cancel reaches miners before the older
+one confirms. The fee race is lowered, not removed: 2-of-2 assumes the thief
+holds both hot keys (if the 2FA/secure-element key stays separate he cannot use
+hot leaf at all), the winning bid still costs 84-91% of the note, and batched
+thief spends still lower per-note vB. Pinning after maturity (X3) still sets
+the price the cancel has to pay.
+
+### 3. The bx1 recipient pin
+
+The 32-bit `recipient` field is no longer a sequential directory index. It is a
+deterministic pin of the recipient's scriptPubKey:
+
+```
+recipient_tag(script_pubkey, epoch_salt=b"") -> uint32
+  = first 4 bytes of tagged_hash("bx1/recipient",
+        len(salt) as 4-byte big-endian || salt || script_pubkey)
+    read as a big-endian unsigned 32-bit integer
+```
+
+The blob size did not change: payload 16 B + BIP-340 signature 64 B = 80 B,
+`bx1:` + base64url = 111 characters, same 128-bit layout in v1 and v2 (the
+field's meaning changed, not its width). `expand_tx` resolves
+`directory.script_for(recipient)` and checks `recipient_tag(spk, salt) ==
+payload["recipient"]` **before** building the transaction; `sign`, `verify`,
+`build_signed_tx` and `decode_text` all go through it. A directory that maps
+the same 32-bit value to a different scriptPubKey fails with
+`CodecError("recipient pin mismatch: ...")` before any signature is checked.
+`DictDirectory(..., epoch_salt=...)` (or `directory.recipient_salt`) selects the
+salt; `make_payload(..., recipient_spk=..., epoch_salt=...)` computes the tag.
+
+Evidence: `tests/test_codec.py` is 26 checks with four new ones - the
+domain-separated construction pinned against an independent hash, the malicious
+directory swap rejected by `expand_tx`, `verify`, `build_signed_tx` and `sign`,
+the old sequential id (`recipient=1`) rejected even when the directory maps it
+to a real script, and an epoch-salt round trip plus wrong-salt rejection. The
+demo page implements `recipientTag` in JavaScript and its expectation block
+was regenerated (`check_demo_js.py`: 31 expectations, 28/28 self-test, 0
+failed).
+
+What remains: 32 bits is not collision-resistant. A chosen attacker script can
+be ground until its pin matches in about 2**32 hash trials (minutes on a GPU),
+so this is a consistency check against re-indexing inside the 80-byte budget,
+not a 256-bit commitment. A phone still has to learn the intended recipient's
+scriptPubKey (or its tag) and its own UTXO through a channel the directory does
+not control; the pin only lets it check what the directory returns. SMS
+plaintext privacy (the carrier sees the sender, outpoint, amount and pin) and
+change-address reuse are unchanged.
+
 ## Where this does not work
 
-* **The thief's fee race is not solved.** `f* = 0.993` is a ratio of two shapes,
+* **The thief's fee race is lowered, not solved.** `f* = 0.993` is a ratio of two shapes,
   not a defence: the cancel wins at equal total fee by 1 vB, so a thief willing
   to spend the note can always match it, and the defender's winning bid costs
   99.3% of the note. The thief also chooses his shape after the cancel is
   signed. Scenario S8 measures the same race with the thief paying to a 22-byte
   v0 output instead of a P2TR one (126 vB, `f* = 1.087`), and with two and five
   notes batched into one transaction (105.0 and 92.6 vB per note, `f* = 1.305`
-  and `1.479`). Above 1 no bid wins at all. The only real defence is moving the
-  coins before maturity, and that depends on the client being online. Refresh
-  interval must be shorter than the delay, or the note is simply a hot wallet.
-* **Refreshing costs money.** One refresh per note is 137 vB through the cold
-  leaf, or 303 vB as a 1P1C package through the refresh chain, and the whole
-  burn is the child's 303 sat at 1 sat/vB (the 0-sat anchor carries no value, so
-  nothing leaves the note). At a daily delay with a 12-hour refresh that is 730
-  refreshes a year, roughly 221,000 vB as packages, about $97 a year at 1 sat/vB
-  and $44k. Batching does not help: each note needs its own input and output.
-  The sane default is the float-only mode, which costs nothing to refresh.
+  and `1.479`). Above 1 no bid wins at all. The optional 2-of-2 hot leaf lifts
+  the thief's spend to 163 vB (151 vB with a v0 output), so `f*` = 0.840 /
+  0.907 (S11, H1) - but that assumes the thief holds both hot keys, the winning
+  bid still burns 84-91% of the note, and batched thief spends still lower the
+  per-note vB. The only real defence is moving the coins before maturity, and
+  that depends on the client being online. Refresh interval must be shorter
+  than the delay, or the note is simply a hot wallet.
+* **Refreshing costs money, less with profiles and batching.** One refresh per
+  note is 137 vB through the cold leaf, or 303 vB as a 1P1C package through
+  the refresh chain (150 + 153), or 191 vB with the batched child (150 + 41);
+  the whole burn is the fee at the chosen feerate (the 0-sat anchor carries no
+  value, so nothing leaves the note). At a daily delay with a 12-hour refresh
+  that is 730 refreshes a year: 221,190 vB/yr package (139,430 batched), about
+  $97 a year at 1 sat/vB and $9.7k at 100 sat/vB (at $43,899/BTC). The 7-day
+  profile (504-block refresh) is 104.3 refreshes a year: 31,599 vB/yr package
+  (3.16M sat/yr at 100 sat/vB; 1.99M batched, 91% below the standard package);
+  the 14-day profile (1,008) is 15,799 vB/yr (1.58M sat/yr package; 996k
+  batched, 95.5% below). A long fee spike still costs real money, and each note
+  needs its own input and output (batching does not merge the refresh note).
+  The sane default stays the float-only mode, which costs nothing to refresh.
+* **Watchtowers: availability and censorship are not solved.** K towers raise
+  reachability to 1-(1-u)^K and a surviving tower can replace a low-fee cancel
+  by BIP-125 with the same cold signature (H3), but if all K towers are down for
+  the whole window, or a miner refuses to include the cancel at all, BIP-68's
+  delay expires and the thief wins. Consensus has no rule that forces a miner
+  to include a transaction, so this cannot be fixed in the vault script. Each
+  tower burns its own fee UTXO (no change output), and a tower that holds the
+  signed chain still has a liveness veto (N4). RBF escalation also needs the
+  newer cancel to reach miners before the older one confirms.
 * **The refresh chain makes the race avoidable, not winnable.** Measured: a
   refresh pushed at 1 sat/vB while the thief's v2 spend is already relayable is
   replaced by him (14.5 sat/vB against 1.0), and a package that does displace a
@@ -357,10 +559,11 @@ transactions whose coins do not exist yet. Replies in `docs/signet-broadcast-*.j
   the defender out of blocks for a while. Only a downtime model applies.
 * **The float cap is a wallet invariant, not a consensus rule.** A buggy wallet
   can issue more.
-* **Not implemented:** MuSig2 (the cold side is a single key here), fee
-  estimation, miniscript, descriptor support, a wallet, and a mainnet run.
-  `cold2` exists in the keyring and is not used. PSBT is implemented
-  (`psbt_export.py`) but as version 0 only, and without derivation paths.
+* **Not implemented:** MuSig2 (the cold side is a single key here; the hot side
+  has the optional 2-of-2 leaf above, and `cold2` exists in the keyring but is
+  not used), fee estimation, miniscript, descriptor support, a wallet, and a
+  mainnet run. PSBT is implemented (`psbt_export.py`) but as version 0 only,
+  and without derivation paths.
 * **The policy simulator is a model.** It reproduces Core's constants (25
   ancestors and descendants, 101 kvB descendant size, TRUC 2/1000 vB, sibling
   eviction) and its three load-bearing assumptions were checked against a real
@@ -486,7 +689,7 @@ version        2      blob version, currently 1
 height_delta  20      confirmation height - EPOCH_BASE_HEIGHT
 pos_in_block  22      index of the funding transaction in its block
 vout          12      index of the funding output
-recipient     32      recipient id in the relay directory
+recipient     32      recipient scriptPubKey pin (recipient_tag)
 amount_sat    40      exact amount the recipient receives
 --------------
 total        128 bits = 16 bytes
@@ -499,9 +702,14 @@ The signature is the BIP-341 sighash of the transaction the relay will build, so
 the blob is self-verifying: the key that must have signed it is the one in the
 funding output's scriptPubKey. A relay can expand the blob, broadcast it, or
 refuse. It cannot change the destination, the amount, or the fee, because all
-three are inside the hash. The destination is a recipient id resolved from the
-relay's directory, which keeps the recipient out of the message but not the
-sender.
+three are inside the hash. The destination is the recipient's scriptPubKey,
+committed by a 32-bit pin (`recipient_tag(script_pubkey)`, the top 4 bytes of a
+domain-separated hash) in the `recipient` field instead of a sequential
+directory id. The relay resolves the pin to a scriptPubKey and refuses the
+blob if `recipient_tag(script) != recipient`; a malicious directory cannot
+re-map the same id to another script (see Hardening 3). The alert phone can
+also check the pin itself before signing. The pin keeps the recipient address
+out of the message but not the sender.
 
 Payload version 2 has a 6-bit **fee code** (1 to 993 sat/vB) and returns the
 change to the funding script, so the fee is inside the signature and a small
@@ -511,8 +719,11 @@ replayed payment spends an outpoint that is already spent, so the network
 rejects it. bx1 spends a plain key-path P2TR output only; it cannot spend a
 vault note, whose internal key is NUMS. The phone must still learn its own UTXO
 and the recipient's script from someone, and that source can redirect the
-payment unless it is checked. An SMS is plain text, so the carrier can link the
-phone number, the outpoint and the amount.
+payment unless it is checked; the 32-bit pin catches a directory that swaps
+the script behind an id, but 32 bits is only about 2**32 trials to grind a
+collision, and the phone still needs the intended scriptPubKey from a channel
+the directory does not control. An SMS is plain text, so the carrier can link
+the phone number, the outpoint and the amount.
 
 Consequences, stated plainly:
 
@@ -521,7 +732,7 @@ Consequences, stated plainly:
   distinguishable at all; a scheme that stops at "height and amount" collides.
 * Every bit of the payload is either covered by the signature or rejected
   outright, so a single flipped bit in any of the 80 bytes fails.
-* Records: 4.29 billion recipient ids, 4096 outputs per transaction, 10,995 BTC
+* Records: 4.29 billion recipient pins, 4096 outputs per transaction, 10,995 BTC
   per payment, about 20 years of blocks from the epoch base.
 
 This is a transport for someone else's self-custody, not a wallet. Whether a
@@ -537,12 +748,13 @@ Standard library only. Python 3.10 or newer.
 
 ```bash
 python3 test_vectors.py        # official BIP-340 / BIP-341 vectors, 66/66
-python3 vault_proto.py         # S1-S8: sizes, float cap, pinning, refresh cost,
-                               #        shape sensitivity of the fee race
-python3 refresh_chain.py       # S9: the pre-signed refresh chain, offline
+python3 vault_proto.py         # S1-S11: sizes, float cap, pinning, refresh cost,
+                               #         shape sensitivity, 2-of-2 leaf, fee-spike profiles
+python3 refresh_chain.py       # S9 + S12: the pre-signed refresh chain, profiles,
+                               #         batched child, multi-tower escalation (offline)
 python3 psbt_export.py         # the deposit, cancel, refresh and voucher PSBTs
 python3 smscodec.py            # sign a payment, print the SMS, verify it back
-python3 tests/run_tests.py     # everything: codec, vault, refresh, psbt, vectors (91/91)
+python3 tests/run_tests.py     # everything: codec, vault, refresh, psbt, vectors (102/102)
 python3 demo/gen_expect.py     # rewrite the demo's expectation block from Python
 python3 demo/check_demo_js.py  # the demo page, headless (needs the quickjs package)
 ```
@@ -568,7 +780,10 @@ sh run_regtest.sh regtest_e2e.py regtest_e2e_extra.py regtest_e2e_refresh.py psb
 python3 regtest_e2e_y9.py      # 8/8   Y9: 0-sat ephemeral-dust anchor, refresh margin
                                #        and per-block child bump, BIP-68 stage spacing
                                #        (its own node: its heights are absolute)
-python3 make_summary.py        # docs/regtest-fixed3-results.json, docs/signet-check-results.json
+python3 regtest_e2e_hardening.py  # 13/13 H1-H3: 2-of-2 hot leaf, 7d/14d profiles,
+                               #        batched child, multi-tower BIP-125 escalation
+                               #        (its own node: it mines past block 4,000)
+python3 make_summary.py        # docs/regtest-fixed3-results.json (61/61), docs/signet-check-results.json
 ```
 
 Signet needs no coins and no sync for the first two tiers, and one faucet press
@@ -589,14 +804,16 @@ runs the scripts it is given in order and stops it again.
 ```
 btclib_min.py        secp256k1, BIP-340, BIP-341, BIP-342, BIP-350, transactions
 test_vectors.py      harness for the official vectors
-vault_proto.py       the note, the float, the scenarios, the policy model
+vault_proto.py       the note, the float, the scenarios, the policy model,
+                     VAULT_PROFILES / maintenance_cost(), the optional 2-of-2 hot leaf
 refresh_chain.py     the pre-signed refresh chain, the 1P1C push, chain_horizon(),
-                     refresh_deadline(), the BIP-68 stage spacing and the tower rule
+                     refresh_deadline(), the BIP-68 stage spacing and the tower rule,
+                     build_batched_child(), build_tower_cancel(), tower_availability()
 psbt_export.py       BIP-174 PSBT v0 export/import, BIP-371 taproot fields,
                      sign-from-the-file and finalize
 psbt_node_check.py   the exported PSBTs in Bitcoin Core: decodepsbt, finalizepsbt,
                      and one cancel mined (P1-P6)
-smscodec.py          the 16-byte payload and the 80-byte blob
+smscodec.py          the 16-byte payload and the 80-byte blob, recipient_tag() pin
 regtest_e2e.py       real node on regtest
 signet_e2e.py        the flow on Signet: tb1p, signet mode, signet policy, faucet
                      coins; 240-sat deposit anchor, package-only refresh
@@ -605,6 +822,8 @@ run_signet.sh        a signet-mode node and a signet-policy regtest node, run bo
 regtest_e2e_extra.py CSV boundary, post-maturity race, pinning (X1-X3)
 regtest_e2e_refresh.py  the refresh chain on a real node (Y0-Y8)
 regtest_e2e_y9.py    Y9 on a real node: 0-sat anchor, bump ladder, BIP-68 spacing
+regtest_e2e_hardening.py  2-of-2 hot leaf, long-delay profiles, batched child,
+                     multi-tower BIP-125 escalation on a real node (H1-H3)
 regtest_diag_probe.py  the two policy questions asked before the design (P1-P3)
 make_summary.py      collects docs/*.json into the two summary files
 demo/                bx_vault_demo.html (the timetable, one file, no server),

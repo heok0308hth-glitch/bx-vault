@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-17 21:11:56",
+ "generated_at": "2026-12-18 07:59:14",
  "kit": "signet_e2e.py + test_signet_dryrun.py, run by run_signet.sh",
  "flow": {
   "deposit_anchor_sat": 240,

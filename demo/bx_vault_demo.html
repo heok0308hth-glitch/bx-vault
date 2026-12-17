@@ -649,6 +649,7 @@ var BX = (function () {
   var K = { cold: k("cold"), hot: k("hot"), user: k("user"), merchant: k("merchant"),
             fee0: k("feewallet0") };
   var D_DELAY = 144;
+  var RBF_SEQUENCE = 0xfffffffd;  // cancels signal BIP-125 so a tower can bump the fee
   var FLOAT_BPS = 100;
   var VOUCHER_EACH = 50000;
   var ANCHOR = 0;              // sat; the refresh stages' P2A anchor (ephemeral dust)
@@ -724,7 +725,7 @@ var BX = (function () {
     var note = dep.note;
     var dest = p2trFor(K.cold);
     var tx = new Tx(3, 0);
-    tx.ins.push(txin(dep.tx.txid(), 0, 0xffffffff));
+    tx.ins.push(txin(dep.tx.txid(), 0, RBF_SEQUENCE));
     tx.outs.push(txout(dep.noteValue - feeSats, dest));
     var prev = [txout(dep.noteValue, note.spk)];
     var ht = SIGHASH_ANYONECANPAY | SIGHASH_ALL;
@@ -778,7 +779,7 @@ var BX = (function () {
     feeSats = feeSats === undefined ? 500 : feeSats;
     var note = dep.note;
     var tx = new Tx(3, 0);
-    tx.ins.push(txin(chainStage.tx.txid(), 0, 0xffffffff));
+    tx.ins.push(txin(chainStage.tx.txid(), 0, RBF_SEQUENCE));
     tx.outs.push(txout(chainStage.valueOut - feeSats, p2trFor(K.cold)));
     var prev = [txout(chainStage.valueOut, note.spk)];
     var ht = SIGHASH_ANYONECANPAY | SIGHASH_ALL;
@@ -820,6 +821,16 @@ var BX = (function () {
   var EPOCH_BASE_HEIGHT = 900000, P2TR_DUST = 330, SIG_BYTES = 64;
 
   function layoutOf(v) { return v === 2 ? LAYOUT_V2 : LAYOUT_V1; }
+  /* recipient_tag(script_pubkey, epoch_salt): first 4 bytes of the BIP-340
+     tagged hash "bx1/recipient" over len(salt) (4-byte BE) || salt || script,
+     read as a big-endian uint32. The 32-bit recipient field is this pin, not a
+     sequential directory id. */
+  function recipientTag(spk, salt) {
+    salt = salt || new Uint8Array(0);
+    if (!spk || spk.length === 0) throw new Error("empty recipient scriptPubKey");
+    var h = X.taggedHash("bx1/recipient", X.cat(X.be32(salt.length), salt, spk));
+    return ((h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3]) >>> 0;
+  }
   function feeRateForCode(c) { return Math.max(1, Math.floor((c * c + 3) / 4)); }
   function codeForFeeRate(rate) {
     var c;
@@ -862,6 +873,11 @@ var BX = (function () {
     var height = EPOCH_BASE_HEIGHT + p.height_delta;
     var prev = dir.prevout(height, p.pos_in_block, p.vout);
     var spk = dir.scriptFor(p.recipient);
+    var pin = recipientTag(spk);
+    if (pin !== p.recipient) {
+      throw new Error("recipient pin mismatch: payload carries " + p.recipient +
+                      " but the scriptPubKey pins to " + pin);
+    }
     if (p.amount_sat > prev.value) throw new Error("amount exceeds the funding output");
     var tx = new Tx(2, 0);
     tx.ins.push(txin(prev.txid, p.vout, 0xfffffffd, [new Uint8Array(SIG_BYTES)]));
@@ -926,8 +942,9 @@ var BX = (function () {
     dir.prevouts[height + ":1337:0"] = {
       txid: X.sha256d(X.utf8("demo funding tx")), value: 2000000, spk: fundingSpk
     };
-    dir.recipients[9001] = recSpk;
-    var p = makePayload({ height: height, pos: 1337, vout: 0, recipient: 9001,
+    var recTag = recipientTag(recSpk);
+    dir.recipients[recTag] = recSpk;
+    var p = makePayload({ height: height, pos: 1337, vout: 0, recipient: recTag,
                           amount: amount, feeRate: feeRate });
     var ex = expandTx(p, dir);
     var sig = X.schnorrSign(taprootSighash(ex.tx, 0, [ex.prevout], SIGHASH_DEFAULT, 0, null),
@@ -1018,7 +1035,7 @@ var BX = (function () {
   X.p2trFor = p2trFor;
   X.bx1 = {
     LAYOUT_V1: LAYOUT_V1, LAYOUT_V2: LAYOUT_V2, EPOCH_BASE_HEIGHT: EPOCH_BASE_HEIGHT,
-    feeRateForCode: feeRateForCode, codeForFeeRate: codeForFeeRate,
+    feeRateForCode: feeRateForCode, codeForFeeRate: codeForFeeRate, recipientTag: recipientTag,
     packBits: packBits, unpackBits: unpackBits, makePayload: makePayload,
     payloadFields: payloadFields, expandTx: expandTx, armor: armor,
     b64url: b64url, b64urlDecode: b64urlDecode, SIG_BYTES: SIG_BYTES
@@ -1189,24 +1206,24 @@ var EXPECT = {
  "deposit_vsize": 210,
  "deposit_anchor_sat": 240,
  "deposit_fee_sat": 19760,
- "cancel_txid": "ac84ea772f0ad8d3ec98bb07b03bfdb6807cfe14e0e5d5c6452dc1868590ff04",
+ "cancel_txid": "8ecbdd8ca18b506861b751b29d8751dfc76c801a0890d6d9351cd3aa42a7f945",
  "cancel_vsize": 137,
- "cancel_sig": "f818c669f993764d56124277038ab5d6e15f4f5813bb0cce11d21fb06d58c66a7f32094a91630b932d06e6c0efa35a5b4030c77fa5b4270e74ba0d8f706daca081",
+ "cancel_sig": "8967a83d647b026801baf469798d0f885b98adbc4fef6082eafed0ceaf0702f603fb91a87c49916932e13c8c53db32ca5720cad12e1aaca7bdfd169cfe0c352681",
  "r1_txid": "10d9359c2dec5b4d0f57bfcacfdbb05e012f96a321702f6672410fd1b25fb0a0",
  "r2_txid": "906b65c9a5573c9bb85b0a877be9cd072bfe1cf4972ace031d6935f31451429a",
  "r3_txid": "fa2692ffe99072e9ab6a8e4b13788af9ef14643afcaaaa25605f3aebdad1830a",
  "r1_sequence": 36,
  "refresh_vsize": 150,
- "c1_txid": "f5326f8168c5d0edc7ca7c34dfb379e9040f649ae0e63af990724ca7eb8b27cc",
- "c2_txid": "5e753100d0b18bbe32c27ee58ff498f3fb6292c90c5bd76043d541324f65793d",
- "c3_txid": "df28ae1acc07007582ba158b8327a95d1464737661d4a94c621a89cdf1227e0a",
+ "c1_txid": "869d7f19f66a6078dac0c44c1eb49340fd5edf9f00733d3e7d28b9296661f904",
+ "c2_txid": "e2b434203fad8f0811a210a6a4819d0cb9ac3877def1af55db1f3228146e5e6a",
+ "c3_txid": "1138a610845130e27089d9aa6b70340cc62254b6616672226a4026e9aa47e370",
  "c1_vsize": 137,
  "voucher_vsize": 129,
  "voucher_txid": "61f696566e1dcad34bf7d71630397cf0c25246e5e2b748cb979c5329ca55ec72",
  "sms_height": 980415,
- "bx1_v2_payload": "84e87c14e4700000002329000000c350",
- "bx1_v2_blob": "84e87c14e4700000002329000000c35075a4efc9352bcb98aeac0f015b7ffd92f0256d01c6a417c430fb4f6c62c110a879235f3c090317a13a2fdb54e80014b8efae212c083937854691500955597eff",
- "bx1_v2_text": "bx1:hOh8FORwAAAAIykAAADDUHWk78k1K8uYrqwPAVt__ZLwJW0BxqQXxDD7T2xiwRCoeSNfPAkDF6E6L9tU6AAUuO-uISwIOTeFRpFQCVVZfv8"
+ "bx1_v2_payload": "84e87c14e4700089d45ff9000000c350",
+ "bx1_v2_blob": "84e87c14e4700089d45ff9000000c35075a4efc9352bcb98aeac0f015b7ffd92f0256d01c6a417c430fb4f6c62c110a879235f3c090317a13a2fdb54e80014b8efae212c083937854691500955597eff",
+ "bx1_v2_text": "bx1:hOh8FORwAInUX_kAAADDUHWk78k1K8uYrqwPAVt__ZLwJW0BxqQXxDD7T2xiwRCoeSNfPAkDF6E6L9tU6AAUuO-uISwIOTeFRpFQCVVZfv8"
 };
 </script>
 <script id="bx-ui">
@@ -1330,17 +1347,23 @@ var EXPECT = {
     renderTx();
   }
 
+  function seqLabel(seq) {
+    if (seq === 0xffffffff) return "final";
+    if (seq === 0xfffffffd) return "RBF (0xfffffffd)";
+    return String(seq);
+  }
+
   function renderTx() {
     var rows = "";
     rows += txRow("예치 (v3)", DEP.tx, "final", DEP.noteValue + DEP.floatTotal + DEP.anchorSat);
     if (CHAIN) {
       CHAIN.forEach(function (st, i) {
-        rows += txRow("R" + (i + 1) + " 갱신 (v3)", st.tx, st.tx.ins[0].sequence === 0xffffffff ? "final" : String(st.tx.ins[0].sequence),
+        rows += txRow("R" + (i + 1) + " 갱신 (v3)", st.tx, seqLabel(st.tx.ins[0].sequence),
                       st.valueOut);
       });
     }
-    rows += txRow("C0 예치 취소", CAN0.tx, "final", DEP.noteValue - 500);
-    if (CANS) CANS.forEach(function (c, i) { rows += txRow("C" + (i + 1) + " 단계 취소", c.tx, "final", CHAIN[i].valueOut - 500); });
+    rows += txRow("C0 예치 취소", CAN0.tx, seqLabel(CAN0.tx.ins[0].sequence), DEP.noteValue - 500);
+    if (CANS) CANS.forEach(function (c, i) { rows += txRow("C" + (i + 1) + " 단계 취소", c.tx, seqLabel(c.tx.ins[0].sequence), CHAIN[i].valueOut - 500); });
     el("txlist").innerHTML = rows;
 
     var sum = "노트 " + fmt(DEP.noteValue) + " sat · 플로트 " + fmt(DEP.floatTotal) +

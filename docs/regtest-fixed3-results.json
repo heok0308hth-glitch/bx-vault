@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-17 21:11:56",
+ "generated_at": "2026-12-18 07:59:14",
  "core_version": "/Satoshi:32.1.0/",
  "what_this_is": "the fixed3 re-run: REVIEW v3's four defects, checked against Bitcoin Core 32.1",
  "regtest_runs": {
@@ -27,11 +27,16 @@
    "passed": 6,
    "total": 6,
    "file": "docs/psbt-node-results.json"
+  },
+  "regtest_e2e_hardening.py": {
+   "passed": 13,
+   "total": 13,
+   "file": "docs/regtest-hardening-results.json"
   }
  },
  "regtest_total": {
-  "passed": 48,
-  "total": 48
+  "passed": 61,
+  "total": 61
  },
  "evidence": {
   "deposit_is_standard_240_sat_anchor": {
@@ -73,6 +78,26 @@
    "test": "P1 decodepsbt: unsigned deposit",
    "ok": true,
    "detail": "txid 321da16076ef2aa0..., v3, 1 in / 4 out; witness_utxo 10120000 sat; taproot_internal_key 0b984a1ff1b76b0c..."
+  },
+  "two_of_two_hot_leaf_on_node": {
+   "test": "H1e the 2-of-2 delayed spend confirms on chain; f* = cancel_vb / theft_vb",
+   "ok": true,
+   "detail": "txid 77191a688ca6afee..., conf=1, theft=163 vB vs cancel 137 vB -> f*=0.840 (1-of-1 hot leaf: 137/138 = 0.993)"
+  },
+  "weekly_profile_refresh_chain_on_node": {
+   "test": "H2f weekly profile refresh chain (spacing 504, 0-sat anchor) packages and confirms with no cold signature",
+   "ok": true,
+   "detail": "deposit at 1816; R1 nSequence=504, 150 vB, package success  err=None; mined at 2320 (conf=1), note=1,000,000 sat"
+  },
+  "batched_refresh_child_on_node": {
+   "test": "H3a batched child: [R1, hot-wallet payment carrying the anchor] is a 1P1C package the node accepts, and it mines",
+   "ok": true,
+   "detail": "R1 150 vB fee 0 + payment 196 vB (anchor input 41 vB over a 155-vB payment) paying 50,000 sat, 400 sat fee = 1.16 sat/vB over 346 vB; package success  err=None; R1 conf=1, child conf=1, payment output=True, note=1,000,000 sat"
+  },
+  "multi_tower_bip125_escalation_on_node": {
+   "test": "H3d tower B replaces A's cancel at 50 sat/vB by BIP-125 with the same cold signature",
+   "ok": true,
+   "detail": "tower B UTXO 9250 sat -> fee 9750 sat / 195 vB = 50.0 sat/vB (+7800 sat over A); same cold signature=True; allowed=True; send=True err=None; B in mempool=True, A evicted=True"
   }
  },
  "offline": {
@@ -80,7 +105,7 @@
    "exit": 0,
    "tail": [
     "==============================================================================",
-    "91 checks passed, 0 failed",
+    "102 checks passed, 0 failed",
     "=============================================================================="
    ],
    "transcript": "docs/offline-tests-transcript.txt"
@@ -95,5 +120,5 @@
    "transcript": "docs/demo-check-transcript.txt"
   }
  },
- "how_the_node_was_run": "Core 32.1.0 regtest with the node's default settings; its policy is the standard one, measured rather than assumed: regtest_diag_dust.py offers a 294-sat output and the node refuses it with \"dust, tx with dust output must be 0-fee\" (docs/regtest-diag-dust.json). regtest_e2e.py, regtest_e2e_extra.py, regtest_e2e_refresh.py and psbt_node_check.py ran in one fresh data directory, in that order (./run_regtest.sh ...); regtest_e2e_y9.py ran in a second fresh data directory because its heights are computed from its own genesis. Every script writes its own result file and run_regtest.sh keeps its transcript next to it."
+ "how_the_node_was_run": "Core 32.1.0 regtest with the node's default settings; its policy is the standard one, measured rather than assumed: regtest_diag_dust.py offers a 294-sat output and the node refuses it with \"dust, tx with dust output must be 0-fee\" (docs/regtest-diag-dust.json). regtest_e2e.py, regtest_e2e_extra.py, regtest_e2e_refresh.py and psbt_node_check.py ran in one fresh data directory, in that order (./run_regtest.sh ...); regtest_e2e_y9.py and regtest_e2e_hardening.py each ran in their own fresh data directory because their heights are computed from their own start and the hardening run mines past 4,000 blocks (regtest subsidies halve every 150 blocks). Every script writes its own result file and run_regtest.sh keeps its transcript next to it."
 }

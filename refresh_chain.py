@@ -246,11 +246,19 @@ def sign_chain(chain: list[dict], cold_sk: bytes | None = None,
 
 
 def build_stage_cancels(chain: list[dict], fee_sats: int = 500,
-                        cold_sk: bytes | None = None, note=None) -> list[dict]:
+                        cold_sk: bytes | None = None, note=None,
+                        sequence: int = V.RBF_SEQUENCE) -> list[dict]:
     """C_i for every stage: the cancel of that stage's note output.
 
     Signed ANYONECANPAY|ALL at deposit time, so a tower can add its own fee
     input later and the cold signature stays valid byte for byte.
+
+    The input's nSequence is RBF_SEQUENCE (0xFFFFFFFD), not final: BIP-68 is
+    disabled (the cold leaf has no CSV) and the cancel opts into BIP-125, so
+    when tower A has already broadcast C_i at a low feerate, tower B can attach
+    its own fee UTXO and replace it with the same cold signature (S12, and the
+    real-node test in regtest_e2e_hardening.py). Pass 0xFFFFFFFF for the old
+    non-replaceable shape.
     """
     note = note or V.NOTE
     cold_sk = cold_sk or V.KEYS.cold
@@ -261,7 +269,7 @@ def build_stage_cancels(chain: list[dict], fee_sats: int = 500,
     out = []
     for st in chain:
         tx = B.Tx(version=3, locktime=0,
-                  inputs=[B.TxIn(st["tx"].txid(), 0, b"", 0xFFFFFFFF)],
+                  inputs=[B.TxIn(st["tx"].txid(), 0, b"", sequence)],
                   outputs=[B.TxOut(st["value_out"] - fee_sats, dest_spk)])
         prevs = [B.TxOut(st["value_out"], note.spk)]
         sig = V.sign_tapscript_leaf(tx, 0, prevs, cold_sk, note.leaves[1], hash_type=ht)
@@ -288,6 +296,11 @@ def build_anchor_child(refresh: dict, phone_utxo: dict, fee_sats: int,
     The child is v3, so it is replaceable even though its inputs are final
     (`sequence final`): the next block's fee bump is a second child of the same
     anchor paying more. Measured in Y9b.
+
+    This is the minimal standalone child: one P2A anchor input (41 vB) and one
+    P2TR key-path value input (57.5 vB). A tapscript value input such as a
+    voucher would be larger, and the phone UTXO's change output is the price of
+    not having a payment to fold the anchor into: see build_batched_child.
     """
     tx = refresh["tx"]
     anchor_value = tx.outputs[refresh["anchor_vout"]].value
@@ -307,6 +320,122 @@ def build_anchor_child(refresh: dict, phone_utxo: dict, fee_sats: int,
     child.inputs[1].witness = [V.sign_keypath(child, 1, prevs, phone_sk, hash_type=B.SIGHASH_ALL)]
     assert child.vsize() <= CHILD_MAX_VSIZE, f"TRUC child over {CHILD_MAX_VSIZE} vB"
     return child, prevs
+
+
+def build_batched_child(refresh: dict, pay_utxo: dict, dest_spk: bytes, amount: int,
+                        fee_sats: int, pay_sk: bytes) -> tuple[B.Tx, list[B.TxOut]]:
+    """The phone's own v3 payment, with R_i's P2A anchor folded in as the child.
+
+    The phone was going to pay `amount` to `dest_spk` from `pay_utxo` anyway.
+    Adding the 0-sat anchor as one more input (empty witness) costs only the
+    anchor input: 32 txid + 4 vout + 1 scriptSig length + 4 sequence = 41 vB,
+    against 153 vB for a standalone child with its own change output. The
+    package is [R_i (150 vB, 0 fee), this payment (195 vB, 1 in/2 out plus the
+    anchor)] = 345 vB, the refresh's share being 150 + 41 = 191 vB.
+
+    Outputs: [amount -> dest_spk, change -> the payer's P2TR key]. fee_sats is
+    the whole transaction's fee; the anchor carries no value.
+    """
+    tx = refresh["tx"]
+    anchor_value = tx.outputs[refresh["anchor_vout"]].value
+    change_spk = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(pay_sk), None)[0])
+    change = anchor_value + pay_utxo["value"] - amount - fee_sats
+    if change < 0:
+        raise ValueError("pay_utxo cannot cover the payment and the fee")
+    child = B.Tx(
+        version=REFRESH_VERSION,
+        locktime=0,
+        inputs=[B.TxIn(tx.txid(), refresh["anchor_vout"], b"", 0xFFFFFFFF),
+                B.TxIn(pay_utxo["txid"], pay_utxo["vout"], b"", 0xFFFFFFFF)],
+        outputs=[B.TxOut(amount, dest_spk), B.TxOut(change, change_spk)],
+    )
+    prevs = [B.TxOut(anchor_value, B.p2a_spk()), B.TxOut(pay_utxo["value"], pay_utxo["spk"])]
+    child.inputs[0].witness = []
+    child.inputs[1].witness = [V.sign_keypath(child, 1, prevs, pay_sk, hash_type=B.SIGHASH_ALL)]
+    assert child.vsize() <= CHILD_MAX_VSIZE, f"TRUC child over {CHILD_MAX_VSIZE} vB"
+    return child, prevs
+
+
+def build_tower_cancel(cancel: dict, tower_utxo: dict, tower_sk: bytes) -> tuple[B.Tx, list[B.TxOut]]:
+    """Attach one tower's fee UTXO to a pre-signed ANYONECANPAY|ALL cancel.
+
+    cancel: an entry of build_stage_cancels (or the same shape from
+            vault_proto.build_cancel) with tx, prevouts.
+    tower_utxo: {"txid": bytes(internal), "vout": int, "value": int, "spk": bytes}
+
+    The cold witness is copied byte for byte: the ANYONECANPAY|ALL signature
+    commits to the note input and the single output, not to other inputs. The
+    tower signs its own input with SIGHASH_ALL. Both inputs carry the cancel's
+    nSequence (RBF_SEQUENCE = 0xFFFFFFFD), so this bumped cancel signals BIP-125
+    itself and a second tower can replace it again with a higher fee UTXO.
+
+    No change output is added: the SIGHASH_ALL output value is fixed, so the
+    tower UTXO's value goes to the fee in full (fee = embedded fee + utxo value).
+    """
+    c = cancel["tx"]
+    note_in = c.inputs[0]
+    out = c.outputs[0]
+    tx = B.Tx(
+        version=c.version,
+        locktime=c.locktime,
+        inputs=[B.TxIn(note_in.prev_txid, note_in.prev_vout, b"", note_in.sequence),
+                B.TxIn(tower_utxo["txid"], tower_utxo["vout"], b"", note_in.sequence)],
+        outputs=[B.TxOut(out.value, out.script_pubkey)],
+    )
+    prevs = [cancel["prevouts"][0], B.TxOut(tower_utxo["value"], tower_utxo["spk"])]
+    tx.inputs[0].witness = list(c.inputs[0].witness)
+    tx.inputs[1].witness = [V.sign_keypath(tx, 1, prevs, tower_sk, hash_type=B.SIGHASH_ALL)]
+    return tx, prevs
+
+
+def tower_fee_utxo_value(target_feerate: float, tx_vsize: int, embedded_fee: int) -> int:
+    """The tower UTXO value that puts the whole cancel at target_feerate sat/vB.
+
+    The pre-signed output fixes embedded_fee inside the transaction; the tower
+    UTXO's value is added to the fee in full, so the UTXO has to hold exactly
+    ceil(target_feerate * tx_vsize) - embedded_fee sats (or more, and the excess
+    is burned too).
+    """
+    import math
+    need = int(math.ceil(target_feerate * tx_vsize))
+    return max(0, need - embedded_fee)
+
+
+def tower_availability(towers: int, per_tower_uptime: float) -> float:
+    """P(at least one of `towers` independent watchtowers is up to broadcast).
+
+    K towers that hold the same pre-signed cast a single signature; they do
+    not have to agree. Uptime is the probability one tower is reachable in
+    the window, so the vault is unprotected only if all K are down at once.
+    """
+    if towers < 1:
+        raise ValueError("need at least one tower")
+    if not 0.0 <= per_tower_uptime <= 1.0:
+        raise ValueError("uptime must be in [0, 1]")
+    return 1.0 - (1.0 - per_tower_uptime) ** towers
+
+
+def note_for_profile(profile_name: str) -> V.VaultNote:
+    """The note script for a named profile (its delay is inside the hot leaf)."""
+    return V.VaultNote(delay=V.vault_profile(profile_name)["delay"])
+
+
+def build_chain_for_profile(prev_txid: bytes, note_value: int,
+                            profile_name: str = "standard", stages: int = 2) -> dict:
+    """A signed refresh chain and its cancels for a long-delay profile.
+
+    The strong spacing setting is used (spacing = refresh interval), and the
+    note script carries the profile's delay, so the cold leaf signature is the
+    same key but over a different taproot tree: pass the profile's note to both
+    sign_chain and build_stage_cancels (done here).
+    """
+    prof = V.vault_profile(profile_name)
+    note = V.VaultNote(delay=prof["delay"])
+    chain = build_chain(prev_txid, note_value, stages=stages, note_spk=note.spk,
+                        min_spacing=prof["min_spacing"], delay=prof["delay"])
+    sign_chain(chain, note=note)
+    cancels = build_stage_cancels(chain, note=note)
+    return {"profile": prof, "note": note, "chain": chain, "cancels": cancels}
 
 
 def package_fee_needed(refresh: dict, child: B.Tx, feerate: float = 1.0) -> int:
@@ -405,19 +534,19 @@ def chain_horizon(stages: int, refresh_blocks: int = 72, start_height: int | Non
     return out
 
 
-def recommended_min_spacing(refresh_blocks: int = 72) -> int:
+def recommended_min_spacing(refresh_blocks: int = 72, delay: int = V.D_DELAY) -> int:
     """The strong N1 setting: a burn cannot outrun the horizon.
 
     With min_spacing = refresh_blocks, a thief's n-stage burn takes n x
     refresh_blocks = the chain's whole horizon, so the chain cannot be run out
-    early; the honest window stays [prev + spacing, prev + 143].
+    early; the honest window stays [prev + spacing, prev + delay - 1].
     """
     if refresh_blocks < 1:
         raise ValueError("a refresh interval needs at least one block")
-    if refresh_blocks > V.D_DELAY - 1:
+    if refresh_blocks > delay - 1:
         raise ValueError(
             f"a {refresh_blocks}-block refresh interval cannot fit inside the "
-            f"{V.D_DELAY}-block delay: the stage would only be minable after the hot leaf opened")
+            f"{delay}-block delay: the stage would only be minable after the hot leaf opened")
     return refresh_blocks
 
 
@@ -572,12 +701,143 @@ def journey_fmt(h: dict) -> str:
     return f"{h['stages']} stages x {h['refresh_blocks']} blocks = {h['cover_blocks']:,} blocks"
 
 
+# ---------------------------------------------------------------------------------
+# S12: the three hardening paths, offline (the RBF escalation and the 2-of-2 leaf
+# are also run on a real Core 32.1 node in regtest_e2e_hardening.py)
+# ---------------------------------------------------------------------------------
+
+def _key_spk(sk: bytes) -> bytes:
+    return B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(sk), None)[0])
+
+
+def scenario_hardening():
+    V.hr("S12. Hardening: batched refresh child, long-delay profiles, multi-tower escalation")
+    dep = V.build_deposit()
+    chain = sign_chain(build_chain(dep["tx"].txid(), dep["note_value"], stages=1))
+    cancels = build_stage_cancels(chain)
+    note_value = dep["note_value"]
+
+    # ---- (a) a standalone payment vs the same payment carrying the anchor ----
+    phone_sk = V.KEYS.fees[0]
+    phone_spk = _key_spk(phone_sk)
+    merchant_spk = _key_spk(V.k("merchant"))
+    pay_utxo = {"txid": B.sha256(b"phone-pay-coin"), "vout": 0, "value": 200_000, "spk": phone_spk}
+    amount, fee = 50_000, 400
+    prevs_pay = [B.TxOut(pay_utxo["value"], phone_spk)]
+    standalone = B.Tx(
+        version=REFRESH_VERSION, locktime=0,
+        inputs=[B.TxIn(pay_utxo["txid"], 0, b"", 0xFFFFFFFF)],
+        outputs=[B.TxOut(amount, merchant_spk),
+                 B.TxOut(pay_utxo["value"] - amount - fee, phone_spk)],
+    )
+    standalone.inputs[0].witness = [V.sign_keypath(standalone, 0, prevs_pay, phone_sk,
+                                                    hash_type=B.SIGHASH_ALL)]
+    combined, prevs_comb = build_batched_child(chain[0], pay_utxo, merchant_spk, amount, fee, phone_sk)
+    combined_ok = B.verify_p2tr(combined, 1, prevs_comb)
+    anchor_vb = combined.vsize() - standalone.vsize()
+    package_vb = chain[0]["tx"].vsize() + combined.vsize()
+    print(f"  batched child: payment alone {standalone.vsize()} vB -> with anchor {combined.vsize()} vB "
+          f"(+{anchor_vb} vB; signature on the phone input verifies={combined_ok})")
+    print(f"  refresh share: standalone 303 vB (150 + 153) vs batched {chain[0]['tx'].vsize() + anchor_vb} vB "
+          f"(150 + {anchor_vb}) = {303 - (chain[0]['tx'].vsize() + anchor_vb)} vB "
+          f"({100 * (303 - (chain[0]['tx'].vsize() + anchor_vb)) / 303:.1f}%) less per refresh; "
+          f"package [R1 + combined payment] = {package_vb} vB")
+    assert anchor_vb == V.ANCHOR_INPUT_VB, (anchor_vb, V.ANCHOR_INPUT_VB)
+
+    # ---- (b) the three profiles: a signed chain long enough for a year ----
+    profile_rows = []
+    for name in V.VAULT_PROFILES:
+        built = build_chain_for_profile(B.sha256(b"profile-deposit"), 1_000_000, name, stages=2)
+        prof, ch, cans, note = built["profile"], built["chain"], built["cancels"], built["note"]
+        ok = all(st["self_verify"] for st in ch) and all(c["self_verify"] for c in cans)
+        assert note.spk == ch[0]["note_spk"] and ok
+        margin = max(1, prof["refresh_blocks"] // 8)
+        dl = refresh_deadline(800_000, delay=prof["delay"], margin=margin,
+                              min_spacing=prof["min_spacing"], prev_height=800_000)
+        horizon = chain_horizon(prof["stages_for_one_year"], refresh_blocks=prof["refresh_blocks"],
+                                delay=prof["delay"])
+        burn = burn_blocks(prof["stages_for_one_year"], prof["min_spacing"], delay=prof["delay"])
+        assert dl["feasible"] and dl["window_blocks"] == prof["exposure_window_blocks"]
+        row = {"profile": name, "delay": prof["delay"], "refresh_blocks": prof["refresh_blocks"],
+               "min_spacing": prof["min_spacing"], "note_kind": note.hot_kind,
+               "chain_signed": ok, "refresh_vsize": ch[0]["tx"].vsize(),
+               "cancel_vsize": cans[0]["tx"].vsize(), "cancel_sequence": cans[0]["tx"].inputs[0].sequence,
+               "deadline": dl, "horizon": horizon, "burn": burn}
+        profile_rows.append(row)
+        print(f"  profile {name:<9} delay {prof['delay']:>4} ({prof['delay_days']:>4} d) refresh "
+              f"{prof['refresh_blocks']:>4} ({prof['refresh_hours']:>4} h) spacing {prof['min_spacing']:>4}: "
+              f"R_i {ch[0]['tx'].vsize()} vB, C_i {cans[0]['tx'].vsize()} vB (seq {cans[0]['tx'].inputs[0].sequence:#x}), "
+              f"feasible={dl['feasible']} window={dl['window_blocks']} blocks, "
+              f"1-yr horizon {horizon['stages']} stages / burn {burn['blocks_to_hot_spend']:,} blocks")
+
+    # ---- (c) multi-tower RBF escalation, offline ----
+    c1 = cancels[0]
+    tower_sk_a, tower_sk_b = V.KEYS.fees[0], V.KEYS.fees[1]
+    dummy_a = {"txid": B.sha256(b"tower-a-fee"), "vout": 0, "value": 10_000,
+               "spk": _key_spk(tower_sk_a)}
+    vsize_tower = build_tower_cancel(c1, dummy_a, tower_sk_a)[0].vsize()
+    v_a = tower_fee_utxo_value(10.0, vsize_tower, c1["fee"])
+    v_b = tower_fee_utxo_value(50.0, vsize_tower, c1["fee"])
+    utxo_a = {"txid": B.sha256(b"tower-a-fee"), "vout": 0, "value": v_a, "spk": _key_spk(tower_sk_a)}
+    utxo_b = {"txid": B.sha256(b"tower-b-fee"), "vout": 0, "value": v_b, "spk": _key_spk(tower_sk_b)}
+    tx_a, prevs_a = build_tower_cancel(c1, utxo_a, tower_sk_a)
+    tx_b, prevs_b = build_tower_cancel(c1, utxo_b, tower_sk_b)
+    ok_a = B.verify_p2tr(tx_a, 0, prevs_a) and B.verify_p2tr(tx_a, 1, prevs_a)
+    ok_b = B.verify_p2tr(tx_b, 0, prevs_b) and B.verify_p2tr(tx_b, 1, prevs_b)
+    cold_sig = c1["tx"].inputs[0].witness[0]
+    same_sig = (tx_a.inputs[0].witness[0] == cold_sig and tx_b.inputs[0].witness[0] == cold_sig)
+    fee_a = (note_value + v_a) - tx_a.outputs[0].value
+    fee_b = (note_value + v_b) - tx_b.outputs[0].value
+    seq_ok = (c1["tx"].inputs[0].sequence == V.RBF_SEQUENCE
+              and tx_a.inputs[0].sequence == tx_b.inputs[0].sequence == tx_a.inputs[1].sequence == V.RBF_SEQUENCE)
+    assert ok_a and ok_b and same_sig and seq_ok
+    assert fee_a == c1["fee"] + v_a and fee_b == c1["fee"] + v_b
+    assert fee_a / vsize_tower >= 10.0 and fee_b / vsize_tower >= 50.0
+    print(f"  tower cancel: C1 {c1['tx'].vsize()} vB (seq {c1['tx'].inputs[0].sequence:#x}) -> with tower UTXO "
+          f"{vsize_tower} vB, same cold signature={same_sig}")
+    print(f"     tower A: UTXO {v_a} sat -> fee {fee_a} sat = {fee_a / vsize_tower:.1f} sat/vB; "
+          f"tower B: UTXO {v_b} sat -> fee {fee_b} sat = {fee_b / vsize_tower:.1f} sat/vB "
+          f"(BIP-125 replacement: fee +{fee_b - fee_a} sat, vsize +0)")
+    avail = []
+    for k in (1, 2, 3, 5):
+        for up in (0.9, 0.99):
+            avail.append({"towers": k, "per_tower_uptime": up,
+                          "reachable_probability": round(tower_availability(k, up), 6)})
+    print("  tower availability (at least one of K reachable): "
+          + "; ".join(f"K={k} up={up}: {tower_availability(k, up) * 100:.2f}%" for k in (1, 3, 5) for up in (0.99,)))
+
+    out = {
+        "id": "S12_hardening",
+        "batched_child": {"standalone_payment_vsize": standalone.vsize(),
+                          "combined_payment_vsize": combined.vsize(),
+                          "anchor_input_vsize": anchor_vb,
+                          "refresh_vsize": chain[0]["tx"].vsize(),
+                          "package_vsize": package_vb,
+                          "refresh_vb_standalone": 303,
+                          "refresh_vb_batched": chain[0]["tx"].vsize() + anchor_vb,
+                          "payment_verifies": combined_ok},
+        "profiles": profile_rows,
+        "tower_escalation": {"cancel_vsize": c1["tx"].vsize(), "tower_cancel_vsize": vsize_tower,
+                             "embedded_fee": c1["fee"], "tower_a_utxo": v_a, "tower_a_fee": fee_a,
+                             "tower_a_feerate": round(fee_a / vsize_tower, 3),
+                             "tower_b_utxo": v_b, "tower_b_fee": fee_b,
+                             "tower_b_feerate": round(fee_b / vsize_tower, 3),
+                             "same_cold_signature": same_sig,
+                             "rbf_sequence": c1["tx"].inputs[0].sequence,
+                             "verified": ok_a and ok_b},
+        "availability": avail,
+    }
+    V.RESULTS.setdefault("scenarios", []).append(out)
+    return out
+
+
 def main():
     scenario_refresh_chain()
+    scenario_hardening()
     path = os.path.join(HERE, "refresh_chain_results.json")
     with open(path, "w") as f:
         json.dump(V.RESULTS, f, indent=1, ensure_ascii=False)
-    print(f"\nwritten: {path}")
+    print(f"\nwritten: {os.path.basename(path)}")
 
 
 if __name__ == "__main__":

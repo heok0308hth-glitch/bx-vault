@@ -235,6 +235,78 @@ def test_full_chain_reports_six_verified_transactions():
     assert by_name["hot delayed spend (CSV satisfied)"] == 138
 
 
+def test_cancel_defaults_to_bip125_signalling_sequence():
+    """A pre-signed cancel opts into BIP-125 (nSequence 0xFFFFFFFD) so a second
+    tower can replace a low-fee cancel by attaching its own fee UTXO; the
+    tower's input carries the same sequence so it can be replaced again."""
+    dep = V.build_deposit()
+    c = V.build_cancel(dep, fee_sats=500)
+    assert c.inputs[0].sequence == V.RBF_SEQUENCE == 0xFFFFFFFD
+    assert B.verify_p2tr(c, 0, c._prevouts)
+    utxo = B.TxOut(20_000, B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(V.KEYS.fees[0]), None)[0]))
+    bumped = V.build_cancel(dep, fee_sats=500, tower_fee_inputs=[(utxo, V.KEYS.fees[0])])
+    assert bumped.inputs[0].sequence == V.RBF_SEQUENCE
+    assert bumped.inputs[1].sequence == V.RBF_SEQUENCE
+    assert B.verify_p2tr(bumped, 0, bumped._prevouts)
+    assert B.verify_p2tr(bumped, 1, bumped._prevouts)
+    old = V.build_cancel(dep, fee_sats=500, sequence=0xFFFFFFFF)
+    assert old.inputs[0].sequence == 0xFFFFFFFF and B.verify_p2tr(old, 0, old._prevouts)
+
+
+def test_2of2_hot_leaf_the_thief_pays_for_two_keys():
+    """The optional 2-of-2 hot leaf (phone key + 2FA/secure element key) makes
+    the thief's delay-path spend 163 vB instead of 138, so f* drops from
+    0.993 to 0.840 - and to 0.907 even with a 22-byte v0 output (1.087 with
+    a single hot key)."""
+    note2 = V.VaultNote(hot_keys=[V.KEYS.pk(V.KEYS.hot), V.KEYS.pk(V.KEYS.hot2)])
+    dep = V.build_deposit(note=note2)
+    assert note2.hot_kind == "2-of-2"
+    assert note2.spk != V.NOTE.spk
+    assert note2.leaves[1] == V.NOTE.leaves[1]          # the cold leaf is unchanged
+    prevs = [B.TxOut(dep["note_value"], note2.spk)]
+    dest = B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(V.k("merchant")), None)[0])
+
+    steal = V.spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 2_000, dest)],
+                        sequence=V.D_DELAY, version=2)
+    V.sign_hot_spend(steal, 0, prevs, note2, [V.KEYS.hot, V.KEYS.hot2])
+    assert B.verify_p2tr(steal, 0, prevs)
+    assert steal.vsize() == 163
+
+    cancel = V.build_cancel(dep, fee_sats=500)
+    assert B.verify_p2tr(cancel, 0, cancel._prevouts)
+    assert cancel.vsize() == 137
+    assert abs(cancel.vsize() / steal.vsize() - 0.840) < 0.002
+    assert cancel.vsize() / steal.vsize() < cancel.vsize() / 138      # better than 1-of-1
+
+    # one key alone is not enough; a wrong second key fails as well
+    for witness_of in (lambda tx: [V.sign_tapscript_leaf(tx, 0, prevs, V.KEYS.hot, note2.leaves[0]) + b"\x01",
+                                   note2.s_hot, note2.ctrl_hot],
+                       lambda tx: note2.witness_hot_2of2(
+                           V.sign_tapscript_leaf(tx, 0, prevs, V.KEYS.hot, note2.leaves[0]),
+                           V.sign_tapscript_leaf(tx, 0, prevs, V.KEYS.fees[1], note2.leaves[0]))):
+        bad = V.spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 2_000, dest)],
+                          sequence=V.D_DELAY, version=2)
+        bad.inputs[0].witness = witness_of(bad)
+        try:
+            B.verify_p2tr(bad, 0, prevs)
+        except (B.ScriptError, ValueError):
+            pass
+        else:
+            raise AssertionError("a 2-of-2 spend passed with one good key")
+
+    # BIP-68 still gates every hot spend
+    assert V.csv_ok(steal, 0, 800_000, 800_000 + V.D_DELAY - 1)[0] is False
+    assert V.csv_ok(steal, 0, 800_000, 800_000 + V.D_DELAY)[0] is True
+
+    # the thief's 22-byte output shape is 151 vB, still below 1
+    steal_v0 = V.spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 2_000, V.v0_program(b"x"))],
+                           sequence=V.D_DELAY, version=2)
+    V.sign_hot_spend(steal_v0, 0, prevs, note2, [V.KEYS.hot, V.KEYS.hot2])
+    assert B.verify_p2tr(steal_v0, 0, prevs)
+    assert steal_v0.vsize() == 151
+    assert cancel.vsize() / steal_v0.vsize() < 0.92
+
+
 # --------------------------------------------------------------------------- #
 CASES = [
     test_deposit_never_issues_more_than_the_cap,
@@ -251,6 +323,8 @@ CASES = [
     test_truc_turns_pinning_into_a_fee_auction,
     test_v3_child_requires_a_v3_parent,
     test_full_chain_reports_six_verified_transactions,
+    test_cancel_defaults_to_bip125_signalling_sequence,
+    test_2of2_hot_leaf_the_thief_pays_for_two_keys,
 ]
 
 

@@ -45,10 +45,11 @@ def expectations() -> dict:
     seckey = B.sha256(b"smscodec/demo/sender")
     funding = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(seckey), None)[0])
     rec_spk = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(B.sha256(b"smscodec/demo/recipient")), None)[0])
+    rec_tag = S.recipient_tag(rec_spk)
     d = S.DictDirectory(
         prevouts={(height, 1337, 0): (B.sha256d(b"demo funding tx"), B.TxOut(2_000_000, funding))},
-        recipients={9001: rec_spk})
-    p = S.make_payload(confirm_height=height, pos_in_block=1337, vout=0, recipient=9001,
+        recipients={rec_tag: rec_spk})
+    p = S.make_payload(confirm_height=height, pos_in_block=1337, vout=0, recipient=rec_tag,
                        amount_sat=50_000, fee_rate=10)
     blob = S.sign(p, d, seckey)
     return {

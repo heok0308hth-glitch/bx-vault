@@ -20,10 +20,29 @@ and the 16-byte payload is exactly full:
     height_delta      20   confirmation height - EPOCH_BASE_HEIGHT
     pos_in_block      22   index of the funding transaction in its block
     vout              12   index of the funding output in that transaction
-    recipient         32   recipient id in the relay directory
+    recipient         32   recipient scriptPubKey pin (recipient_tag(spk))
     amount_sat        40   exact amount the recipient receives
     ----------------------
     total            128
+
+The 32-bit `recipient` field is not a sequential directory index. It is a
+deterministic 32-bit pin of the recipient's scriptPubKey:
+
+    recipient_tag(script_pubkey, epoch_salt=b"") -> uint32
+      = first 4 bytes of tagged_hash("bx1/recipient",
+            len(salt) as 4-byte big-endian || salt || script_pubkey)
+
+If the relay's directory maps that number to a different scriptPubKey (or a
+malicious directory tries to swap the script it hands the phone), the pin does
+not match and expand_tx / verify / sign refuse before any signature is checked.
+That is what stops a directory from re-mapping the same id to another script.
+The 32-bit pin is the most that fits in the 80-byte budget: finding a script
+with the same pin takes about 2**32 hash trials, so this is a consistency check
+against re-indexing, not a 256-bit commitment. A phone still has to learn the
+intended recipient's scriptPubKey (and its own coin) from a channel the
+directory does not control; the pin is what lets it check what the directory
+returns. `epoch_salt` lets a protocol epoch rotate the pin mapping without
+changing the layout.
 
 Version 1 has no fee field and no change output: the fee is whatever the
 funding output holds above amount_sat. That is only safe when the payment
@@ -70,8 +89,13 @@ Limits, stated plainly:
 
   * The relay needs an index from (height, position, vout) to a funding
     transaction. Sharing that index is the privacy cost: the directory learns
-    which outpoint you spend. Paying a recipient id instead of an address
+    which outpoint you spend. Paying a recipient pin instead of an address
     keeps the recipient out of the blob, not the sender.
+  * The recipient field is a 32-bit hash pin of the recipient scriptPubKey
+    (recipient_tag). It stops a directory from mapping an id to a different
+    script, but 32 bits is not collision-resistant: a chosen attacker script
+    can be ground until its pin matches in about 2**32 tries. It is a check
+    against re-indexing inside the 128-bit budget, not a 256-bit commitment.
   * Heights count from EPOCH_BASE_HEIGHT, a protocol parameter both sides must
     agree on. 20 bits is about 20 years of blocks.
   * pos_in_block is 22 bits and vout is 12, so the practical limits (4.2M
@@ -97,6 +121,7 @@ from __future__ import annotations
 
 import base64
 import os
+import struct
 import sys
 
 import btclib_min as B
@@ -138,6 +163,8 @@ SMS_MAX_CHARS = 160            # GSM 03.38, one short message
 MAX_POS_IN_BLOCK = (1 << 22) - 1
 MAX_VOUT = (1 << 12) - 1
 MAX_AMOUNT_SAT = (1 << 40) - 1
+RECIPIENT_TAG_DOMAIN = "bx1/recipient"
+RECIPIENT_TAG_BYTES = 4
 
 for _layout in LAYOUTS.values():
     assert sum(bits for _, bits in _layout) == PAYLOAD_BYTES * 8
@@ -169,6 +196,30 @@ def _layout(version: int):
 
 class CodecError(ValueError):
     """Any blob that does not decode to a valid, verifiable payment."""
+
+
+# --------------------------------------------------------------------------- #
+# Recipient pin
+# --------------------------------------------------------------------------- #
+def recipient_tag(script_pubkey: bytes, epoch_salt: bytes = b"") -> int:
+    """Deterministic 32-bit pin of a recipient scriptPubKey.
+
+    The 32-bit `recipient` payload field carries this value instead of a
+    sequential directory id. A relay (and the phone before it signs) checks
+    recipient_tag(directory.script_for(recipient), epoch_salt) == recipient and
+    refuses the payment if the directory returns a different scriptPubKey.
+
+    The preimage is length-prefixed so an epoch salt cannot be shifted into the
+    script: tagged_hash("bx1/recipient", len(salt) (4-byte big-endian) || salt
+    || script_pubkey)[:4], read as a big-endian unsigned 32-bit integer.
+    """
+    if not isinstance(script_pubkey, (bytes, bytearray)) or len(script_pubkey) == 0:
+        raise CodecError("recipient scriptPubKey must be non-empty bytes")
+    if not isinstance(epoch_salt, (bytes, bytearray)):
+        raise CodecError("epoch_salt must be bytes")
+    salt = bytes(epoch_salt)
+    msg = struct.pack(">I", len(salt)) + salt + bytes(script_pubkey)
+    return int.from_bytes(B.tagged_hash(RECIPIENT_TAG_DOMAIN, msg)[:RECIPIENT_TAG_BYTES], "big")
 
 
 # --------------------------------------------------------------------------- #
@@ -221,13 +272,24 @@ def absolute_height(payload: dict) -> int:
     return EPOCH_BASE_HEIGHT + payload["height_delta"]
 
 
-def make_payload(confirm_height: int, pos_in_block: int, vout: int, recipient: int,
-                 amount_sat: int, version: int | None = None,
-                 fee_rate: float | None = None) -> dict:
+def make_payload(confirm_height: int, pos_in_block: int, vout: int,
+                 recipient: int | None = None,
+                 amount_sat: int = 0, version: int | None = None,
+                 fee_rate: float | None = None,
+                 recipient_spk: bytes | None = None,
+                 epoch_salt: bytes = b"") -> dict:
     """Build a payload dict from human-meaningful values.
 
     Give `fee_rate` (sat/vB) to get a version-2 payload with a change output.
-    Without it the payload is version 1, as before."""
+    Without it the payload is version 1, as before.
+
+    The `recipient` field is a 32-bit recipient_tag() pin. Pass `recipient_spk`
+    instead of `recipient` to compute it from the scriptPubKey directly.
+    """
+    if recipient is None:
+        if recipient_spk is None:
+            raise CodecError("make_payload needs recipient or recipient_spk")
+        recipient = recipient_tag(recipient_spk, epoch_salt)
     if confirm_height < EPOCH_BASE_HEIGHT:
         raise CodecError("height below EPOCH_BASE_HEIGHT (%d)" % EPOCH_BASE_HEIGHT)
     if version is None:
@@ -260,7 +322,13 @@ class Directory:
 
     prevout(height, pos_in_block, vout) -> (txid_32B, TxOut)
     script_for(recipient_id)            -> scriptPubKey bytes
+
+    `recipient_salt` is the optional protocol epoch salt the pin was computed
+    with (b"" by default); expand_tx checks recipient_tag(script) against the
+    payload's `recipient` field and refuses a mismatch.
     """
+
+    recipient_salt: bytes = b""
 
     def prevout(self, height: int, pos_in_block: int, vout: int):
         raise NotImplementedError
@@ -272,9 +340,10 @@ class Directory:
 class DictDirectory(Directory):
     """A Directory backed by two dictionaries. Used by the tests and the demo."""
 
-    def __init__(self, prevouts: dict, recipients: dict):
+    def __init__(self, prevouts: dict, recipients: dict, epoch_salt: bytes = b""):
         self.prevouts = prevouts          # (height, pos, vout) -> (txid, TxOut)
-        self.recipients = recipients      # recipient id -> scriptPubKey
+        self.recipients = recipients      # recipient pin -> scriptPubKey
+        self.recipient_salt = bytes(epoch_salt)
 
     def prevout(self, height: int, pos_in_block: int, vout: int):
         try:
@@ -290,16 +359,27 @@ class DictDirectory(Directory):
             raise CodecError("unknown recipient id: %d" % recipient) from None
 
 
-def expand_tx(payload: dict, directory: Directory) -> tuple[B.Tx, B.TxOut]:
+def expand_tx(payload: dict, directory: Directory, epoch_salt: bytes | None = None) -> tuple[B.Tx, B.TxOut]:
     """Build the transaction a payload describes.
 
     One input (the named funding output), one output (the recipient, for the
     exact amount in the payload), version 2 with RBF signalling, no locktime.
     The fee is whatever the funding output holds above amount_sat.
+
+    The recipient pin is checked right here, before the caller signs or
+    verifies: the directory's scriptPubKey must hash to the 32-bit `recipient`
+    field, otherwise no transaction is built at all.
     """
     height = absolute_height(payload)
     txid, prevout = directory.prevout(height, payload["pos_in_block"], payload["vout"])
     dest = directory.script_for(payload["recipient"])
+    salt = (getattr(directory, "recipient_salt", b"") if epoch_salt is None
+            else bytes(epoch_salt))
+    pin = recipient_tag(dest, salt)
+    if pin != payload["recipient"]:
+        raise CodecError(
+            "recipient pin mismatch: payload carries %d but the directory's scriptPubKey pins to %d"
+            % (payload["recipient"], pin))
 
     amount = payload["amount_sat"]
     if amount > prevout.value:
@@ -343,14 +423,16 @@ def _fee_of(tx: B.Tx, prevout: B.TxOut) -> int:
 
 
 def sign(payload: dict, directory: Directory, seckey: bytes,
-         max_feerate: float = DEFAULT_MAX_FEERATE) -> bytes:
+         max_feerate: float = DEFAULT_MAX_FEERATE,
+         epoch_salt: bytes | None = None) -> bytes:
     """Return the 80-byte blob for this payload.
 
     The funding output must be a P2TR key-path output of `seckey`; the tweak is
     applied here, exactly as a wallet would. Refuses to sign a payment whose
-    fee rate is above `max_feerate`, the usual sign of a mistyped amount.
+    fee rate is above `max_feerate`, the usual sign of a mistyped amount, and
+    refuses a directory whose scriptPubKey does not match the recipient pin.
     """
-    tx, prevout = expand_tx(payload, directory)
+    tx, prevout = expand_tx(payload, directory, epoch_salt=epoch_salt)
     fee = _fee_of(tx, prevout)
     if max_feerate and fee / tx.vsize() > max_feerate:
         raise CodecError("refusing to sign: fee %d sat is %.0f sat/vB, above %.0f. "
@@ -369,7 +451,8 @@ def _output_key(script_pubkey: bytes) -> bytes:
 
 
 def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0,
-           max_feerate: float = DEFAULT_MAX_FEERATE) -> dict:
+           max_feerate: float = DEFAULT_MAX_FEERATE,
+           epoch_salt: bytes | None = None) -> dict:
     """Verify a blob against the directory and return the decoded payload.
 
     Nothing outside the blob and the directory is needed: the public key that
@@ -377,6 +460,8 @@ def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0,
     names. `min_feerate` is the relay's own policy floor, applied to the fee
     the blob implies. `max_feerate` is a ceiling: a blob that would pay far
     more than any block needs is refused instead of broadcast (0 disables it).
+    A directory whose resolved scriptPubKey does not match the 32-bit
+    recipient pin is refused inside expand_tx, before signature verification.
     """
     if len(blob) != BLOB_BYTES:
         raise CodecError("blob must be %d bytes, got %d" % (BLOB_BYTES, len(blob)))
@@ -385,7 +470,7 @@ def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0,
     if payload["version"] not in SUPPORTED_VERSIONS:
         raise CodecError("unsupported blob version: %d" % payload["version"])
 
-    tx, prevout = expand_tx(payload, directory)
+    tx, prevout = expand_tx(payload, directory, epoch_salt=epoch_salt)
     msg = sighash_for(tx, prevout)
     if not B.schnorr_verify(msg, _output_key(prevout.script_pubkey), sig):
         raise CodecError("signature does not cover this payment")
@@ -401,12 +486,13 @@ def verify(blob: bytes, directory: Directory, min_feerate: float = 1.0,
     return payload
 
 
-def build_signed_tx(blob: bytes, directory: Directory) -> B.Tx:
+def build_signed_tx(blob: bytes, directory: Directory,
+                    epoch_salt: bytes | None = None) -> B.Tx:
     """The transaction a relay would broadcast for this blob, witness included."""
     payload = unpack(blob[:PAYLOAD_BYTES])
     if payload["version"] not in SUPPORTED_VERSIONS:
         raise CodecError("unsupported blob version: %d" % payload["version"])
-    tx, _ = expand_tx(payload, directory)
+    tx, _ = expand_tx(payload, directory, epoch_salt=epoch_salt)
     tx.inputs[0].witness = [blob[PAYLOAD_BYTES:]]
     return tx
 
@@ -449,9 +535,10 @@ def dearmor(text: str) -> bytes:
     return blob
 
 
-def decode_text(text: str, directory: Directory, min_feerate: float = 1.0) -> dict:
+def decode_text(text: str, directory: Directory, min_feerate: float = 1.0,
+                epoch_salt: bytes | None = None) -> dict:
     """One call for the relay: SMS text in, verified payload out."""
-    return verify(dearmor(text), directory, min_feerate=min_feerate)
+    return verify(dearmor(text), directory, min_feerate=min_feerate, epoch_salt=epoch_salt)
 
 
 # --------------------------------------------------------------------------- #
@@ -509,14 +596,16 @@ def _demo() -> int:
     funding_value = 2_000_000
     txid = B.sha256d(b"demo funding tx")
     height, pos, vout = EPOCH_BASE_HEIGHT + 80_415, 1_337, 0
+    rec_tag = recipient_tag(rec_spk)
+    print("recipient pin:", rec_tag, " (recipient_tag of the recipient scriptPubKey)")
     directory = DictDirectory(
         prevouts={(height, pos, vout): (txid, B.TxOut(funding_value, funding_spk))},
-        recipients={9_001: rec_spk},
+        recipients={rec_tag: rec_spk},
     )
 
     amount = 1_900_000
     payload = make_payload(confirm_height=height, pos_in_block=pos, vout=vout,
-                           recipient=9_001, amount_sat=amount)
+                           recipient=rec_tag, amount_sat=amount)
     blob = sign(payload, directory, seckey)
     text = armor(blob)
 
@@ -552,7 +641,7 @@ def _demo() -> int:
 
     # Version 2: a small payment from the same coin, with change.
     small = make_payload(confirm_height=height, pos_in_block=pos, vout=vout,
-                         recipient=9_001, amount_sat=50_000, fee_rate=10)
+                         recipient=rec_tag, amount_sat=50_000, fee_rate=10)
     blob2 = sign(small, directory, seckey)
     tx2 = build_signed_tx(blob2, directory)
     fee2 = funding_value - sum(o.value for o in tx2.outputs)
@@ -563,7 +652,7 @@ def _demo() -> int:
     print("  fee      : %d sat for %d vB, verifies: %s"
           % (fee2, tx2.vsize(), B.verify_p2tr(tx2, 0, tx2._prevouts)))
     v1_small = make_payload(confirm_height=height, pos_in_block=pos, vout=vout,
-                            recipient=9_001, amount_sat=50_000)
+                            recipient=rec_tag, amount_sat=50_000)
     print("  the same payment as version 1 ->", _try(sign, v1_small, directory, seckey))
     print(sep)
     return 0 if ok else 1

@@ -191,8 +191,8 @@ def test_the_tower_fee_bump_still_works_on_a_signature_taken_from_the_psbt():
     utxo = B.TxOut(20_000, B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(V.KEYS.fees[0]), None)[0]))
     prevs = [B.TxOut(_DEP["note_value"], V.NOTE.spk), utxo]
     tx = B.Tx(version=3, locktime=0,
-              inputs=[B.TxIn(_DEP["tx"].txid(), 0, b"", 0xFFFFFFFF),
-                      B.TxIn(B.sha256(b"tower-fee"), 0, b"", 0xFFFFFFFF)],
+              inputs=[B.TxIn(_DEP["tx"].txid(), 0, b"", V.RBF_SEQUENCE),
+                      B.TxIn(B.sha256(b"tower-fee"), 0, b"", V.RBF_SEQUENCE)],
               outputs=[B.TxOut(_DEP["note_value"] - 500, V.build_cancel(_DEP).outputs[0].script_pubkey)])
     tx.inputs[0].witness = [sig, V.NOTE.s_cold, V.NOTE.ctrl_cold]
     tx.inputs[1].witness = [V.sign_keypath(tx, 1, prevs, V.KEYS.fees[0])]

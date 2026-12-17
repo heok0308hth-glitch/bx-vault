@@ -38,7 +38,7 @@
   {
    "name": "Y9f the spacing holds at consensus level, not just in the mempool",
    "ok": true,
-   "detail": "deposit at 1121; a hand-built block with R1 at tip 1122 -> REJECTED bad-txns-nonfinal, contains a non-BIP68-final transaction feb8760c8f9b07701563a17209a80a988439ae78eb82200b6290 | at tip 1156 the same raw transaction is mined (block 06ee6ba6b004c1de..., conf=1, note=1,000,000 sat)"
+   "detail": "deposit at 1121; a hand-built block with R1 at tip 1122 -> REJECTED bad-txns-nonfinal, contains a non-BIP68-final transaction feb8760c8f9b07701563a17209a80a988439ae78eb82200b6290 | at tip 1156 the same raw transaction is mined (block 2e1c9b3948dddbe0..., conf=1, note=1,000,000 sat)"
   }
  ],
  "core_version": "/Satoshi:32.1.0/",
@@ -179,7 +179,7 @@
   "deposit_height": 1121,
   "early_error": "RPC generateblock failed: {\"result\":null,\"error\":{\"code\":-25,\"message\":\"TestBlockValidity failed: bad-txns-nonfinal, contains a non-BIP68-final transaction feb8760c8f9b07701563a17209a80a988439ae78eb82200b6290255708b85be9\"},\"id\":\"bx\"}\n",
   "block": {
-   "hash": "06ee6ba6b004c1de019008e56e2b5dbbe77de81f70a3d3c9ff95290308cba140"
+   "hash": "2e1c9b3948dddbe0e784b3147ed21e18204921c93812d1602cd2f39f4a453b85"
   }
  }
 }

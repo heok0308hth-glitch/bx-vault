@@ -1,0 +1,31 @@
+========================================================================================
+Bitcoin Core /Satoshi:32.1.0/ / hardening: 2-of-2 hot leaf, long profiles, RBF towers
+========================================================================================
+  OK H1a 2-of-2 delayed spend refused before the delay (non-BIP68-final)
+      hc=111, tip=212, self-verify=True, vsize=163, allowed=False, reason=non-BIP68-final
+  OK H1d both-key 2-of-2 spend accepted at tip hc+143 (CSV boundary)
+      tip hc+142: allowed=False (non-BIP68-final); tip hc+143: allowed=True, vsize=163
+  OK H1b one signature alone is refused by the node's script check
+      witness stack has one sig at tip hc+143: allowed=False, reason=mempool-script-verify-flag-failed (Operation not valid with the current stack size)
+  OK H1c a wrong second key is refused by the node's script check
+      second sig by the wrong key at tip hc+143: allowed=False, reason=mempool-script-verify-flag-failed (Invalid Schnorr signature)
+  OK H1e the 2-of-2 delayed spend confirms on chain; f* = cancel_vb / theft_vb
+      txid 77191a688ca6afee..., conf=1, theft=163 vB vs cancel 137 vB -> f*=0.840 (1-of-1 hot leaf: 137/138 = 0.993)
+  OK H3a batched child: [R1, hot-wallet payment carrying the anchor] is a 1P1C package the node accepts, and it mines
+      R1 150 vB fee 0 + payment 196 vB (anchor input 41 vB over a 155-vB payment) paying 50,000 sat, 400 sat fee = 1.16 sat/vB over 346 vB; package success  err=None; R1 conf=1, child conf=1, payment output=True, note=1,000,000 sat
+  OK H3b the pre-signed stage cancel C1 (500 sat fee) is accepted alone; it signals BIP-125
+      vsize=137, output=999500 sat, nSequence=0xfffffffd, allowed=True
+  OK H3c tower A's cancel (10 sat/vB) is accepted, broadcast, and every input signals BIP-125
+      tower A UTXO 1450 sat -> fee 1950 sat / 195 vB = 10.0 sat/vB; same cold signature=True; allowed=True; inputs nSequence=0xfffffffd/0xfffffffd; mempool has A=True; Core 32.1 getmempoolentry has no bip125-replaceable field (fields=['ancestorcount', 'ancestorsize', 'chunkweight', 'depends', 'descendantcount', 'descendantsize', 'fees', 'height', 'spentby', 'time', 'unbroadcast', 'vsize', 'vsize_adjusted', 'vsize_bip141', 'weight', 'wtxid'])
+  OK H3d tower B replaces A's cancel at 50 sat/vB by BIP-125 with the same cold signature
+      tower B UTXO 9250 sat -> fee 9750 sat / 195 vB = 50.0 sat/vB (+7800 sat over A); same cold signature=True; allowed=True; send=True err=None; B in mempool=True, A evicted=True
+  OK H3e the replacement confirms: R1's output is spent to the cold wallet's cancel output
+      txid 844809f1319500f7..., conf=1, spends R1:0=True, output 999,500 sat to the cold key (note 1,000,000 sat, embedded fee 500 sat + tower fees 9,250 sat), spk matches=True
+  OK H2 weekly profile (delay 1008 = 7 days): refused before the delay, accepted at tip hc+1007, mined
+      hc=705; tip hc+101 allowed=False (non-BIP68-final); tip hc+1006 allowed=False; tip hc+1007 allowed=True, vsize=138; confirmed at height 1713 (conf=1)
+  OK H2f weekly profile refresh chain (spacing 504, 0-sat anchor) packages and confirms with no cold signature
+      deposit at 1816; R1 nSequence=504, 150 vB, package success  err=None; mined at 2320 (conf=1), note=1,000,000 sat
+  OK H2 biweekly profile (delay 2016 = 14 days): refused before the delay, accepted at tip hc+2015, mined
+      hc=2321; tip hc+101 allowed=False (non-BIP68-final); tip hc+2014 allowed=False; tip hc+2015 allowed=True, vsize=138; confirmed at height 4337 (conf=1)
+
+=== regtest hardening: 13/13 ===

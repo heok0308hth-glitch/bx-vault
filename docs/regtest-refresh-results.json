@@ -38,7 +38,7 @@
   {
    "name": "Y4 the pre-signed cancel for the current stage is accepted with no new cold signature",
    "ok": true,
-   "detail": "C2 39e70ae1873776fbcdac... 137 vB fee 500 sat, allowed=True, cold signatures since the first deposit=0"
+   "detail": "C2 f9761ebeece2cfce48f3... 137 vB fee 500 sat, allowed=True, cold signatures since the first deposit=0"
   },
   {
    "name": "Y5 package RBF: a pre-signed 0-fee refresh displaces the thief's v2 spend, already in the mempool",

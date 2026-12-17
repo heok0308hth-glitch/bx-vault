@@ -23,7 +23,11 @@ tests/test_codec.py
   ok    test_v2_dust_change_goes_to_fee
   ok    test_v2_every_single_bit_flip_is_rejected
   ok    test_dearmor_is_strict
-22 passed, 0 failed
+  ok    test_recipient_tag_is_the_domain_separated_script_pin
+  ok    test_malicious_directory_cannot_swap_the_script_behind_the_same_id
+  ok    test_sequential_directory_id_is_no_longer_accepted
+  ok    test_recipient_pin_with_epoch_salt_round_trips_and_binds_the_salt
+26 passed, 0 failed
 
 ==============================================================================
 tests/test_vault.py
@@ -42,7 +46,9 @@ tests/test_vault.py
   ok    test_truc_turns_pinning_into_a_fee_auction
   ok    test_v3_child_requires_a_v3_parent
   ok    test_full_chain_reports_six_verified_transactions
-14 passed, 0 failed
+  ok    test_cancel_defaults_to_bip125_signalling_sequence
+  ok    test_2of2_hot_leaf_the_thief_pays_for_two_keys
+16 passed, 0 failed
 
 ==============================================================================
 tests/test_refresh.py
@@ -72,7 +78,12 @@ tests/test_refresh.py
   ok    test_tower_alarm_fires_on_a_fast_refresh_only
   ok    test_package_fee_and_child_limits
   ok    test_child_spend_of_a_zero_value_anchor_has_an_empty_witness
-25 passed, 0 failed
+  ok    test_conflicting_tower_cancels_differ_only_in_fee_input_and_signal_rbf
+  ok    test_tower_availability_rises_with_k
+  ok    test_batched_child_adds_only_the_anchor_input
+  ok    test_long_delay_profiles_build_verifiable_chains
+  ok    test_profile_maintenance_cost_drops_with_longer_refresh_and_batching
+30 passed, 0 failed
 
 ==============================================================================
 tests/test_psbt.py
@@ -122,9 +133,10 @@ consensus edge cases (verifier vs BIP-341/342)
 scenario runners
 ==============================================================================
   vault_proto.py   ok  written: vault_proto_results.json
+  refresh_chain.py ok  written: refresh_chain_results.json
   psbt_export.py   ok  written: psbt_results.json
   smscodec.py      ok  ============================================================
 
 ==============================================================================
-91 checks passed, 0 failed
+102 checks passed, 0 failed
 ==============================================================================

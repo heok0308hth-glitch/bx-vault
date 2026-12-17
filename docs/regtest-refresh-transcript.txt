@@ -16,7 +16,7 @@ Bitcoin Core /Satoshi:32.1.0/ / pre-signed refresh chain
   OK Y3b and it is accepted once R2 itself is 144 blocks old (mempool uses tip+1)
       tip=1064 = R2+143, allowed=True
   OK Y4 the pre-signed cancel for the current stage is accepted with no new cold signature
-      C2 39e70ae1873776fbcdac... 137 vB fee 500 sat, allowed=True, cold signatures since the first deposit=0
+      C2 f9761ebeece2cfce48f3... 137 vB fee 500 sat, allowed=True, cold signatures since the first deposit=0
   OK Y5 package RBF: a pre-signed 0-fee refresh displaces the thief's v2 spend, already in the mempool
       1 sat/vB (fee 303) -> package RBF failed: insufficient anti-DoS fees, rejecting replacement a908a85fb6fefb718af2bce5352cdaaff8df513fa4ca710169dc45de5eafafb0, less fees than conflicting txs; 0.00000303 < 0.00002; 2 sat/vB (fee 606) -> package RBF failed: insufficient anti-DoS fees, rejecting replacement 99b9b73df12227fda1eca4e7ac78b2a6787b6a7258f9f4737ef5689ac15c0b75, less fees than conflicting txs; 0.00000606 < 0.00002; 5 sat/vB (fee 1515) -> package RBF failed: insufficient anti-DoS fees, rejecting replacement a461cb102396530aea7c7fc794b3072b2ebaa2f68b0427dccd1fa329e6cbc70f, less fees than conflicting txs; 0.00001515 < 0.00002; 10 sat/vB (fee 3030) -> package RBF failed: insufficient feerate: does not improve feerate diagram; 20 sat/vB (fee 6060) -> success | no pinning child on the thief's side; with one, X3 measured 88,127 sat of cancellation
   OK Y6 refresh at the last block where the thief is still locked out: no race to lose

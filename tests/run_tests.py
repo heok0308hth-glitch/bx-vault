@@ -70,7 +70,7 @@ def main() -> int:
     print("\n" + "=" * 78)
     print("scenario runners")
     print("=" * 78)
-    for script in ("vault_proto.py", "psbt_export.py", "smscodec.py"):
+    for script in ("vault_proto.py", "refresh_chain.py", "psbt_export.py", "smscodec.py"):
         code, last = run_script(script)
         status = "ok" if code == 0 else "FAILED"
         print("  %-16s %s  %s" % (script, status, last[:60]))

@@ -710,6 +710,9 @@ def cancel_psbt(dep: dict, fee_sats: int = 500, signed: bool = False,
 
     SIGHASH_ANYONECANPAY|ALL is declared in the file, because a signature with
     any other mode is worthless to the tower that has to add its own fee input.
+    The input's nSequence is V.RBF_SEQUENCE (0xFFFFFFFD): BIP-68 off (the cold
+    leaf has no CSV) and BIP-125 opt-in, so a tower can replace a low-fee cancel
+    with a higher-fee one carrying the same signature.
     """
     import vault_proto as V
 
@@ -718,7 +721,7 @@ def cancel_psbt(dep: dict, fee_sats: int = 500, signed: bool = False,
     dest_key, _ = B.taproot_tweak(V.KEYS.pk(V.KEYS.cold), None)
     dest_spk = B.p2tr_scriptpubkey(dest_key)
     tx = V.spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - fee_sats, dest_spk)],
-                     sequence=0xFFFFFFFF, version=3)
+                     sequence=V.RBF_SEQUENCE, version=3)
     p = PSBT(tx)
     p.set_witness_utxo(0, B.TxOut(dep["note_value"], note.spk))
     p.set_tap_internal_key(0, B.NUMS_INTERNAL_KEY)
@@ -735,7 +738,7 @@ def cancel_psbt(dep: dict, fee_sats: int = 500, signed: bool = False,
         # ANYONECANPAY signature buys, and the test proves the signature
         # carried in the file still verifies.
         tx2 = _without_witness(tx)
-        tx2.inputs.append(B.TxIn(B.sha256(b"tower-fee-input"), 0, b"", 0xFFFFFFFF))
+        tx2.inputs.append(B.TxIn(B.sha256(b"tower-fee-input"), 0, b"", V.RBF_SEQUENCE))
         q = PSBT(tx2)
         q.input_maps[0] = dict(p.input_maps[0])
         q.set_witness_utxo(1, tower_fee_utxo)

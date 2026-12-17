@@ -94,8 +94,8 @@ def test_cancel_is_anyonecanpay_so_a_tower_can_add_a_fee_input():
     # signature must still verify against the note prevout alone
     fee_prev = B.TxOut(50_000, PHONE_UTXO["spk"])
     tower_tx = B.Tx(version=3, locktime=0,
-                    inputs=[B.TxIn(chain[0]["tx"].txid(), 0, b"", 0xFFFFFFFF),
-                            B.TxIn(PHONE_UTXO["txid"], 0, b"", 0xFFFFFFFF)],
+                    inputs=[B.TxIn(chain[0]["tx"].txid(), 0, b"", V.RBF_SEQUENCE),
+                            B.TxIn(PHONE_UTXO["txid"], 0, b"", V.RBF_SEQUENCE)],
                     outputs=[cancel["tx"].outputs[0]])
     tower_tx.inputs[0].witness = cancel["tx"].inputs[0].witness
     prevs = [B.TxOut(chain[0]["value_out"], V.NOTE.spk), fee_prev]
@@ -221,7 +221,7 @@ def test_the_tower_cancel_spends_the_stage_it_saw_not_the_one_before():
     c2 = cancels[1]["tx"].inputs[0]
     assert (r2.prev_txid, r2.prev_vout) == (c1.prev_txid, c1.prev_vout)
     assert (c2.prev_txid, c2.prev_vout) == (chain[1]["tx"].txid(), 0)
-    assert all(c["tx"].inputs[0].sequence == 0xFFFFFFFF for c in cancels)
+    assert all(c["tx"].inputs[0].sequence == V.RBF_SEQUENCE for c in cancels)
 
 
 def test_default_chain_carries_the_documented_spacing():
@@ -258,6 +258,128 @@ def test_child_spend_of_a_zero_value_anchor_has_an_empty_witness():
     assert child.inputs[0].witness == []
 
 
+def test_conflicting_tower_cancels_differ_only_in_fee_input_and_signal_rbf():
+    chain = chain_of(1)
+    cancel = RC.build_stage_cancels(chain, fee_sats=500)[0]
+    assert cancel["tx"].inputs[0].sequence == V.RBF_SEQUENCE
+    old = RC.build_stage_cancels(chain, sequence=0xFFFFFFFF)[0]
+    assert old["tx"].inputs[0].sequence == 0xFFFFFFFF
+    assert B.verify_p2tr(old["tx"], 0, old["prevouts"])
+
+    tower_sk = V.KEYS.fees[0]
+    tower_spk = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(tower_sk), None)[0])
+    dummy = {"txid": B.sha256(b"fee"), "vout": 0, "value": 10_000, "spk": tower_spk}
+    vsize = RC.build_tower_cancel(cancel, dummy, tower_sk)[0].vsize()
+    assert vsize == 195
+    txs = []
+    for rate in (10.0, 50.0):
+        value = RC.tower_fee_utxo_value(rate, vsize, cancel["fee"])
+        assert value == int(rate * vsize) - 500
+        utxo = {"txid": B.sha256(b"tower%d" % int(rate)), "vout": 0, "value": value, "spk": tower_spk}
+        tx, prevs = RC.build_tower_cancel(cancel, utxo, tower_sk)
+        assert tx.inputs[0].witness[0] == cancel["tx"].inputs[0].witness[0]
+        assert B.verify_p2tr(tx, 0, prevs) and B.verify_p2tr(tx, 1, prevs)
+        assert tx.inputs[0].sequence == tx.inputs[1].sequence == V.RBF_SEQUENCE
+        total_fee = (1_000_000 + value) - tx.outputs[0].value
+        assert total_fee == cancel["fee"] + value
+        assert total_fee / vsize >= rate
+        assert tx.vsize() == 195
+        txs.append(tx)
+    # the two tower versions conflict on the same note outpoint and differ in txid
+    assert txs[0].inputs[0].prev_txid == txs[1].inputs[0].prev_txid
+    assert txs[0].txid() != txs[1].txid() != cancel["tx"].txid()
+
+
+def test_tower_availability_rises_with_k():
+    assert abs(RC.tower_availability(1, 0.9) - 0.9) < 1e-12
+    assert abs(RC.tower_availability(3, 0.9) - 0.999) < 1e-12
+    assert RC.tower_availability(5, 0.99) > 0.99999
+    assert RC.tower_availability(2, 1.0) == 1.0
+    try:
+        RC.tower_availability(0, 0.9)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted zero towers")
+
+
+def test_batched_child_adds_only_the_anchor_input():
+    """A payment the phone was making anyway carries R1's anchor for +41 vB,
+    instead of a separate 153-vB child. 150 + 41 = 191 vB per refresh."""
+    chain = chain_of(1)
+    phone_sk = V.KEYS.fees[0]
+    phone_spk = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(phone_sk), None)[0])
+    merchant = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(V.k("merchant")), None)[0])
+    utxo = {"txid": B.sha256(b"pay"), "vout": 0, "value": 200_000, "spk": phone_spk}
+    fee, amount = 400, 50_000
+    prevs = [B.TxOut(200_000, phone_spk)]
+    plain = B.Tx(version=3, locktime=0,
+                 inputs=[B.TxIn(utxo["txid"], 0, b"", 0xFFFFFFFF)],
+                 outputs=[B.TxOut(amount, merchant), B.TxOut(200_000 - amount - fee, phone_spk)])
+    plain.inputs[0].witness = [V.sign_keypath(plain, 0, prevs, phone_sk, hash_type=B.SIGHASH_ALL)]
+    combined, cprevs = RC.build_batched_child(chain[0], utxo, merchant, amount, fee, phone_sk)
+    assert plain.vsize() == 155 and combined.vsize() == 196
+    assert combined.vsize() - plain.vsize() == V.ANCHOR_INPUT_VB == 41
+    assert chain[0]["tx"].vsize() + V.ANCHOR_INPUT_VB == 191
+    assert combined.inputs[0].witness == []
+    assert combined.outputs[0].value == amount and combined.outputs[0].script_pubkey == merchant
+    assert combined.outputs[1].value == 200_000 - amount - fee
+    assert B.verify_p2tr(combined, 1, cprevs)
+    assert combined.vsize() <= RC.CHILD_MAX_VSIZE
+    assert RC.package_fee_needed(chain[0], combined, 1.0) == chain[0]["tx"].vsize() + combined.vsize()
+
+
+def test_long_delay_profiles_build_verifiable_chains():
+    for name, delay, refresh in (("weekly", 1008, 504), ("biweekly", 2016, 1008)):
+        p = V.vault_profile(name)
+        assert (p["delay"], p["refresh_blocks"], p["min_spacing"]) == (delay, refresh, refresh)
+        assert p["delay_days"] == delay / 144 and p["refresh_hours"] == refresh / 6
+        built = RC.build_chain_for_profile(B.sha256(b"dep"), 1_000_000, name, stages=2)
+        note, chain, cancels = built["note"], built["chain"], built["cancels"]
+        assert note.delay == delay and note.spk != V.NOTE.spk
+        assert all(st["self_verify"] for st in chain)
+        assert all(c["self_verify"] for c in cancels)
+        assert all(st["tx"].inputs[0].sequence == refresh for st in chain)
+        assert all(c["tx"].inputs[0].sequence == V.RBF_SEQUENCE for c in cancels)
+        d = RC.refresh_deadline(800_000, delay=delay, margin=1, min_spacing=refresh,
+                                prev_height=800_000)
+        assert d["feasible"] and d["window_blocks"] == delay - refresh
+        assert RC.recommended_min_spacing(refresh, delay=delay) == refresh
+        try:
+            RC.build_chain(B.sha256(b"dep"), 1_000_000, stages=1, delay=delay, min_spacing=delay)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted spacing == profile delay")
+    try:
+        RC.recommended_min_spacing(1008)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a 1008-block refresh fitted inside the 144-block default delay")
+
+
+def test_profile_maintenance_cost_drops_with_longer_refresh_and_batching():
+    std = V.maintenance_cost(72, feerate=100)
+    wk = V.maintenance_cost(504, feerate=100)
+    bw = V.maintenance_cost(1008, feerate=100)
+    assert std["standalone_package"]["vb_per_refresh"] == 303
+    assert std["batched_child"]["vb_per_refresh"] == 191
+    assert std["saving_vb_per_refresh"] == 112 and std["saving_pct"] == 37.0
+    assert std["refreshes_per_year"] == 730.0
+    assert wk["refreshes_per_year"] == 104.3 and bw["refreshes_per_year"] == 52.1
+    assert wk["standalone_package"]["vb_per_year"] < std["standalone_package"]["vb_per_year"] / 6
+    assert bw["batched_child"]["sat_per_year"] < wk["batched_child"]["sat_per_year"]
+    assert bw["batched_child"]["sat_per_year"] * 10 < std["standalone_package"]["sat_per_year"]
+    assert bw["batched_child"]["sat_per_year"] < 1_000_000      # ~995.9k sat/yr at 100 sat/vB
+    assert std["anchor_leak_sat_per_year"] == 0
+    legacy = V.maintenance_cost(72, feerate=1, anchor=240)
+    assert legacy["anchor_leak_sat_per_year"] == 175_200
+    for name in V.VAULT_PROFILES:
+        prof = V.vault_profile(name)
+        assert prof["stages_for_one_year"] * prof["refresh_blocks"] >= 365 * 144
+
+
 CASES = [
     test_chain_length_and_value_series,
     test_zero_anchor_keeps_the_note_value,
@@ -284,6 +406,11 @@ CASES = [
     test_tower_alarm_fires_on_a_fast_refresh_only,
     test_package_fee_and_child_limits,
     test_child_spend_of_a_zero_value_anchor_has_an_empty_witness,
+    test_conflicting_tower_cancels_differ_only_in_fee_input_and_signal_rbf,
+    test_tower_availability_rises_with_k,
+    test_batched_child_adds_only_the_anchor_input,
+    test_long_delay_profiles_build_verifiable_chains,
+    test_profile_maintenance_cost_drops_with_longer_refresh_and_batching,
 ]
 
 

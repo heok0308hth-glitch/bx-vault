@@ -55,7 +55,8 @@ def main() -> int:
                          ("regtest_e2e_extra.py", "regtest-extra-results.json"),
                          ("regtest_e2e_refresh.py", "regtest-refresh-results.json"),
                          ("regtest_e2e_y9.py", "regtest-y9-results.json"),
-                         ("psbt_node_check.py", "psbt-node-results.json")):
+                         ("psbt_node_check.py", "psbt-node-results.json"),
+                         ("regtest_e2e_hardening.py", "regtest-hardening-results.json")):
         doc = load(path)
         core = core or doc.get("core_version")
         c = counted(doc)
@@ -65,6 +66,7 @@ def main() -> int:
     refresh = load("regtest-refresh-results.json")
     y9 = load("regtest-y9-results.json")
     psbt = load("psbt-node-results.json")
+    hardening = load("regtest-hardening-results.json")
 
     t0b = find(e2e, "T0b")
     t0c = find(e2e, "T0c")
@@ -74,6 +76,10 @@ def main() -> int:
     y9d = find(y9, "Y9d")
     y9e = find(y9, "Y9e")
     p1 = find(psbt, "P1")
+    h1e = find(hardening, "H1e")
+    h2f = find(hardening, "H2f")
+    h3a = find(hardening, "H3a")
+    h3d = find(hardening, "H3d")
 
     offline_code, offline_tail = run(["tests/run_tests.py"], "offline-tests-transcript.txt")
     demo_code, demo_tail = run([os.path.join("demo", "check_demo_js.py")],
@@ -103,6 +109,14 @@ def main() -> int:
                 "test": y9e["name"], "ok": y9e["ok"], "detail": y9e["detail"]},
             "psbt_unsigned_deposit_read_by_core": {
                 "test": p1["name"], "ok": p1["ok"], "detail": p1["detail"]},
+            "two_of_two_hot_leaf_on_node": {
+                "test": h1e["name"], "ok": h1e["ok"], "detail": h1e["detail"]},
+            "weekly_profile_refresh_chain_on_node": {
+                "test": h2f["name"], "ok": h2f["ok"], "detail": h2f["detail"]},
+            "batched_refresh_child_on_node": {
+                "test": h3a["name"], "ok": h3a["ok"], "detail": h3a["detail"]},
+            "multi_tower_bip125_escalation_on_node": {
+                "test": h3d["name"], "ok": h3d["ok"], "detail": h3d["detail"]},
         },
         "offline": {
             "run_tests": {"exit": offline_code, "tail": offline_tail,
@@ -117,8 +131,10 @@ def main() -> int:
             "be 0-fee\" (docs/regtest-diag-dust.json). "
             "regtest_e2e.py, regtest_e2e_extra.py, regtest_e2e_refresh.py and psbt_node_check.py "
             "ran in one fresh data directory, in that order (./run_regtest.sh ...); "
-            "regtest_e2e_y9.py ran in a second fresh data directory because its heights are "
-            "computed from its own genesis. Every script writes its own result file and "
+            "regtest_e2e_y9.py and regtest_e2e_hardening.py each ran in their own fresh data "
+            "directory because their heights are computed from their own start and the "
+            "hardening run mines past 4,000 blocks (regtest subsidies halve every 150 blocks). "
+            "Every script writes its own result file and "
             "run_regtest.sh keeps its transcript next to it."
         ),
     }

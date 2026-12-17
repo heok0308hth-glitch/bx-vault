@@ -30,6 +30,7 @@ for script in "$@"; do
     regtest_e2e_refresh) out=regtest-refresh ;;
     regtest_e2e_y9)      out=regtest-y9 ;;
     psbt_node_check)     out=psbt-node ;;
+    regtest_e2e_hardening) out=regtest-hardening ;;
     *)                   out="$name" ;;
   esac
   echo "################ $script"

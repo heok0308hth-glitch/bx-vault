@@ -38,7 +38,7 @@
   {
    "name": "T1d C0 confirmed - the funds are back with the cold key",
    "ok": true,
-   "detail": "txid 6ec89c55b183a7a79ed999eddbc558a44c0c7d44f12b25e46a5e7a98ce35830c / confirmations=1 / vsize=137"
+   "detail": "txid c61ad6512860201cf79d1086d7c3e670dba44d8723c603b4a5caaa0cafb9cc73 / confirmations=1 / vsize=137"
   },
   {
    "name": "T2 delayed spend before maturity rejected (non-BIP68-final)",

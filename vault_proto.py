@@ -70,6 +70,7 @@ class KeyRing:
         # as one key, which is equivalent for the script shapes below
         self.cold2 = k("cold2")  # second MuSig2 key; present, unused
         self.hot = k("hot")
+        self.hot2 = k("hot2")  # optional second key of the 2-of-2 hot leaf
         self.towers = [k(f"tower{i}") for i in range(5)]
         self.fees = [k(f"feewallet{i}") for i in range(5)]
         self.user = k("user")  # funding source for the deposit simulation
@@ -87,10 +88,33 @@ KEYS = KeyRing()
 
 D_DELAY = 144  # CSV delay in blocks; 144 blocks is about one day
 
+# nSequence of every pre-signed cancel: bit 31 is set, so BIP-68 is disabled
+# (the cold leaf has no CSV at all), and it is 0xFFFFFFFD rather than
+# 0xFFFFFFFF so the cancel signals BIP-125 replaceability. A tower that holds
+# the same ANYONECANPAY|ALL signature can then attach its own fee UTXO and
+# replace a lower-fee cancel already in a miner's mempool with no new cold
+# signature. SignalsOptInRBF requires every input to be <= 0xFFFFFFFD, so the
+# tower's own fee input carries the same sequence.
+RBF_SEQUENCE = 0xFFFFFFFD
+
 
 def leaf_hot_script(hot_pk: bytes, delay: int = D_DELAY) -> bytes:
     """<delay> OP_CSV OP_DROP <hot> OP_CHECKSIG - the hot key spends only after the delay."""
     return B.num_push(delay) + bytes([B.OP_CHECKSEQUENCEVERIFY, B.OP_DROP]) + B.encode_push(hot_pk) + bytes([B.OP_CHECKSIG])
+
+
+def leaf_hot_script_2of2(hot_pk_a: bytes, hot_pk_b: bytes, delay: int = D_DELAY) -> bytes:
+    """<delay> OP_CSV OP_DROP <a> OP_CHECKSIGVERIFY <b> OP_CHECKSIG.
+
+    Optional 2-of-2 hot leaf: the phone key and a second key (a 2FA or secure
+    element key). The thief who holds both hot keys still pays for both of them
+    on chain: two 64-byte signatures and a 34-byte longer script instead of one,
+    which raises his delay-path transaction from 138 vB to 163 vB and lowers
+    f* = cancel_vB / theft_vB from 0.993 to 0.840 (measured in S11).
+    """
+    return (B.num_push(delay) + bytes([B.OP_CHECKSEQUENCEVERIFY, B.OP_DROP])
+            + B.encode_push(hot_pk_a) + bytes([B.OP_CHECKSIGVERIFY])
+            + B.encode_push(hot_pk_b) + bytes([B.OP_CHECKSIG]))
 
 
 def leaf_cold_script(cold_pk: bytes) -> bytes:
@@ -106,9 +130,17 @@ class VaultNote:
     """The note is one taproot output committing to two leaves: delayed-hot
         and immediate-cold."""
 
-    def __init__(self, delay: int = D_DELAY):
+    def __init__(self, delay: int = D_DELAY, hot_keys: list[bytes] | None = None):
         self.delay = delay
-        self.s_hot = leaf_hot_script(KEYS.pk(KEYS.hot), delay)
+        self.hot_pks = list(hot_keys) if hot_keys else [KEYS.pk(KEYS.hot)]
+        if len(self.hot_pks) == 1:
+            self.s_hot = leaf_hot_script(self.hot_pks[0], delay)
+            self.hot_kind = "1-of-1"
+        elif len(self.hot_pks) == 2:
+            self.s_hot = leaf_hot_script_2of2(self.hot_pks[0], self.hot_pks[1], delay)
+            self.hot_kind = "2-of-2"
+        else:
+            raise ValueError("the hot leaf takes one key or two (2-of-2), got %d" % len(self.hot_pks))
         self.s_cold = leaf_cold_script(KEYS.pk(KEYS.cold))
         self.leaves = [B.tapleaf_hash(self.s_hot), B.tapleaf_hash(self.s_cold)]
         self.root, self.paths = B.taproot_tree(self.leaves)
@@ -125,6 +157,14 @@ class VaultNote:
     def witness_hot(self, sig64: bytes, hash_type: int = B.SIGHASH_ALL) -> list[bytes]:
         assert len(sig64) == 64
         return [sig64 + bytes([hash_type]), self.s_hot, self.ctrl_hot]
+
+    def witness_hot_2of2(self, sig_a64: bytes, sig_b64: bytes,
+                         hash_type: int = B.SIGHASH_ALL) -> list[bytes]:
+        """Witness for <a> CHECKSIGVERIFY <b> CHECKSIG: the stack is bottom-up,
+        so a's signature is on top when the script pushes a's key."""
+        assert len(sig_a64) == 64 and len(sig_b64) == 64
+        return [sig_b64 + bytes([hash_type]), sig_a64 + bytes([hash_type]),
+                self.s_hot, self.ctrl_hot]
 
 
 NOTE = VaultNote()
@@ -165,6 +205,30 @@ def sign_tapscript_leaf(tx: B.Tx, idx: int, prevouts: list[B.TxOut], seckey: byt
     return B.schnorr_sign(msg, seckey, b"\x00" * 32)
 
 
+def sign_hot_spend(tx: B.Tx, idx: int, prevouts: list[B.TxOut], note: "VaultNote",
+                   hot_skeys: list[bytes] | None = None,
+                   hash_type: int = B.SIGHASH_ALL) -> list[bytes]:
+    """Sign one delayed-hot input for a 1-of-1 or 2-of-2 note and set its witness.
+
+    hot_skeys must name the keys in note.hot_pks order. The default is the
+    single KEYS.hot for a 1-of-1 note.
+    """
+    skeys = list(hot_skeys) if hot_skeys is not None else [KEYS.hot]
+    if len(skeys) != len(note.hot_pks):
+        raise ValueError("the note has a %s hot leaf but %d keys were given"
+                         % (note.hot_kind, len(skeys)))
+    for sk, pk in zip(skeys, note.hot_pks):
+        if B.xonly_pubkey(sk) != pk:
+            raise ValueError("hot key does not match the note's leaf")
+    sigs = [sign_tapscript_leaf(tx, idx, prevouts, sk, note.leaves[0], hash_type)
+            for sk in skeys]
+    if len(sigs) == 1:
+        tx.inputs[idx].witness = note.witness_hot(sigs[0], hash_type)
+    else:
+        tx.inputs[idx].witness = note.witness_hot_2of2(sigs[0], sigs[1], hash_type)
+    return [s + bytes([hash_type]) for s in sigs]
+
+
 def sign_keypath(tx: B.Tx, idx: int, prevouts: list[B.TxOut], seckey: bytes, merkle_root=None, hash_type=B.SIGHASH_DEFAULT) -> bytes:
     tweaked = B.taproot_tweak_seckey(seckey, merkle_root)
     msg = B.taproot_sighash(tx, idx, prevouts, hash_type, ext_flag=0)
@@ -203,9 +267,10 @@ FLOAT_CAP_BPS = 100  # 1.00%
 DEPOSIT_ANCHOR_SAT = 240   # P2A dust threshold at the default 3 sat/vB dust relay feerate
 
 
-def build_deposit(note_value: int = NOTE_VALUE):
+def build_deposit(note_value: int = NOTE_VALUE, note: "VaultNote | None" = None):
     """User funds -> one note plus several voucher outputs (the float).
         Invariant: float <= 1% of the note."""
+    note = note or NOTE
     cap = note_value * FLOAT_CAP_BPS // 10_000
     voucher_each = 50_000
     n_vouchers = cap // voucher_each
@@ -217,7 +282,7 @@ def build_deposit(note_value: int = NOTE_VALUE):
     user_out_key, _ = B.taproot_tweak(KEYS.pk(KEYS.user), None)
     fund = make_funding(note_value + float_total + 20_000, B.p2tr_scriptpubkey(user_out_key))
 
-    outs = [B.TxOut(note_value, NOTE.spk)]
+    outs = [B.TxOut(note_value, note.spk)]
     for _ in range(n_vouchers):
         outs.append(B.TxOut(voucher_each, VOUCHER_SPK))
     # P2A anchor (BIP-433): the point where anyone, including a tower, can
@@ -237,6 +302,7 @@ def build_deposit(note_value: int = NOTE_VALUE):
     return {
         "fund": fund,
         "tx": dep,
+        "note": note,
         "note_value": note_value,
         "n_vouchers": n_vouchers,
         "voucher_each": voucher_each,
@@ -261,31 +327,40 @@ def voucher_entries(dep) -> list[tuple[int, int]]:
 # ======================================================================================
 
 
-def build_cancel(dep, fee_sats: int = 500, tower_fee_inputs: list[tuple[B.TxOut, bytes]] | None = None):
+def build_cancel(dep, fee_sats: int = 500, tower_fee_inputs: list[tuple[B.TxOut, bytes]] | None = None,
+                 sequence: int = RBF_SEQUENCE, note: "VaultNote | None" = None):
     """
     The cancel spends the note through the immediate cold leaf.
     The input is signed SIGHASH_ANYONECANPAY|ALL (0x81), so a tower can
         attach its own UTXO to raise the fee and the cold signature stays
         valid. That is what makes a zero-fee pre-signed cancel distributable.
+
+    The sequence defaults to RBF_SEQUENCE (0xFFFFFFFD): BIP-68 disabled (the
+    cold leaf has no CSV) and BIP-125 opt-in, so a second tower can attach a
+    larger fee UTXO and replace this transaction in the mempool with the same
+    cold signature. Pass 0xFFFFFFFF to reproduce the old non-RBF cancel.
     """
+    note = note or dep.get("note") or NOTE
     note_tx = dep["tx"]
-    note_prev = [B.TxOut(dep["note_value"], NOTE.spk)]
+    note_prev = [B.TxOut(dep["note_value"], note.spk)]
     dest_key, _ = B.taproot_tweak(KEYS.pk(KEYS.cold), None)  # cold wallet, key path
     dest_spk = B.p2tr_scriptpubkey(dest_key)
 
-    cancel = spend_one(note_tx, 0, [B.TxOut(dep["note_value"] - fee_sats, dest_spk)], sequence=0xFFFFFFFF, version=3)
+    cancel = spend_one(note_tx, 0, [B.TxOut(dep["note_value"] - fee_sats, dest_spk)], sequence=sequence, version=3)
     prevs = list(note_prev)
     # the cold signature, ANYONECANPAY|ALL
     ht = B.SIGHASH_ANYONECANPAY | B.SIGHASH_ALL
-    sig = sign_tapscript_leaf(cancel, 0, prevs, KEYS.cold, NOTE.leaves[1], hash_type=ht)
-    cancel.inputs[0].witness = NOTE.witness_cold(sig, ht)
+    sig = sign_tapscript_leaf(cancel, 0, prevs, KEYS.cold, note.leaves[1], hash_type=ht)
+    cancel.inputs[0].witness = note.witness_cold(sig, ht)
 
     # When the tower attaches its own fee input, the cold signature must
-    # survive byte for byte.
+    # survive byte for byte. The tower's input also carries the RBF sequence:
+    # SignalsOptInRBF wants every input of a replaceable transaction <= 0xFFFFFFFD,
+    # so that this bumped cancel can be bumped again by another tower.
     if tower_fee_inputs:
         for (utxo, tower_sk) in tower_fee_inputs:
             prevs.append(utxo)
-            ti = B.TxIn(B.sha256(b"tower-fee" + tower_sk), 0, b"", 0xFFFFFFFF)
+            ti = B.TxIn(B.sha256(b"tower-fee" + tower_sk), 0, b"", sequence)
             cancel.inputs.append(ti)
         for j, (utxo, tower_sk) in enumerate(tower_fee_inputs, start=1):
             tsig = sign_keypath(cancel, j, prevs, tower_sk, hash_type=B.SIGHASH_ALL)
@@ -790,6 +865,143 @@ def scenario_refresh_cost():
 
 
 # ======================================================================================
+# 11b2. S10. Fee-spike maintenance: low-frequency vault profiles and a batched
+# refresh child. The default 1-day / 12-hour profile is one point on a curve;
+# a long-held note can choose a 7-day or 14-day profile instead, and the phone
+# can fold the anchor input into a payment it was making anyway.
+# ======================================================================================
+
+BLOCKS_PER_DAY = 144
+
+VAULT_PROFILES = {
+    "standard": {"label": "1-day delay / 12 h refresh", "delay": 144, "refresh_blocks": 72},
+    "weekly": {"label": "7-day delay / 3.5-day refresh", "delay": 1008, "refresh_blocks": 504},
+    "biweekly": {"label": "14-day delay / 7-day refresh", "delay": 2016, "refresh_blocks": 1008},
+}
+
+# Measured in refresh_chain.py (S9 / S12): one stage R_i is 150 vB; a standalone
+# CPFP child (P2A anchor + one phone key-path UTXO -> change) is 153 vB; folding
+# the anchor input into a v3 payment the phone was already making adds 41 vB to
+# that payment (32 txid + 4 vout + 1 scriptSig length + 4 sequence).
+REFRESH_VB = 150
+CHILD_VB = 153
+ANCHOR_INPUT_VB = 41
+STANDALONE_REFRESH_VB = REFRESH_VB + CHILD_VB           # 303 vB per refresh
+BATCHED_REFRESH_VB = REFRESH_VB + ANCHOR_INPUT_VB       # 191 vB per refresh
+
+
+def vault_profile(name: str) -> dict:
+    """A named vault profile with the derived figures the costing needs."""
+    try:
+        p = dict(VAULT_PROFILES[name])
+    except KeyError:
+        raise ValueError("unknown vault profile %r (have %s)"
+                         % (name, ", ".join(VAULT_PROFILES))) from None
+    p["name"] = name
+    p["delay_days"] = round(p["delay"] / BLOCKS_PER_DAY, 2)
+    p["refresh_hours"] = round(p["refresh_blocks"] * 10 / 60, 1)
+    p["min_spacing"] = p["refresh_blocks"]   # the strong setting: burn cannot outrun the horizon
+    p["refreshes_per_year"] = round(365 * BLOCKS_PER_DAY / p["refresh_blocks"], 1)
+    p["stages_for_one_year"] = -(-365 * BLOCKS_PER_DAY // p["refresh_blocks"])
+    p["exposure_window_blocks"] = p["delay"] - p["refresh_blocks"]
+    return p
+
+
+def maintenance_cost(refresh_blocks: int = 72, feerate: float = 1.0,
+                     package_vb: int = STANDALONE_REFRESH_VB,
+                     batched_vb: int = BATCHED_REFRESH_VB,
+                     anchor: int = 0, btc_usd: float | None = None) -> dict:
+    """Per-refresh vbytes and the annual cost of keeping a note alive.
+
+    package_vb: one refresh as its own 1P1C package [R_i, child] = 150 + 153.
+    batched_vb: the same refresh with the anchor input folded into a v3
+                payment the phone was making anyway = 150 + 41; the payment's
+                own inputs and outputs are not charged to the refresh.
+    The fee is the child's (or the batched payment's) fee at `feerate` sat/vB;
+    the 0-sat P2A anchor carries no value, so anchor=0 defaults to no leak.
+    """
+    if refresh_blocks < 1:
+        raise ValueError("a refresh interval needs at least one block")
+    if package_vb < 1 or batched_vb < 1:
+        raise ValueError("vbytes must be positive")
+    refreshes = 365 * BLOCKS_PER_DAY / refresh_blocks
+    price = BTC_USD if btc_usd is None else btc_usd
+
+    def one(vb_per_refresh: int) -> dict:
+        vb_year = refreshes * vb_per_refresh
+        sat_year = vb_year * feerate
+        return {
+            "vb_per_refresh": vb_per_refresh,
+            "sat_per_refresh": round(vb_per_refresh * feerate, 1),
+            "vb_per_year": round(vb_year, 1),
+            "sat_per_year": round(sat_year, 1),
+            "usd_per_year": round(sat_year / 1e8 * price, 2),
+        }
+
+    standalone = one(package_vb)
+    batched = one(batched_vb)
+    return {
+        "refresh_blocks": refresh_blocks,
+        "refresh_hours": round(refresh_blocks * 10 / 60, 1),
+        "refreshes_per_year": round(refreshes, 1),
+        "feerate_sat_vb": feerate,
+        "anchor_sat_per_refresh": anchor,
+        "anchor_leak_sat_per_year": round(anchor * refreshes, 1),
+        "standalone_package": standalone,
+        "batched_child": batched,
+        "saving_vb_per_refresh": package_vb - batched_vb,
+        "saving_pct": round(100 * (package_vb - batched_vb) / package_vb, 1),
+        "btc_usd_assumption": price,
+    }
+
+
+def scenario_fee_spike_cost():
+    hr("S10. Fee-spike maintenance: low-frequency profiles and a batched refresh child")
+    print("  Per-refresh vB: standalone 1P1C package = %d (R_i %d + child %d); batched child = %d "
+          "(R_i %d + anchor input %d) -> %d vB (%.1f%%) saved per refresh"
+          % (STANDALONE_REFRESH_VB, REFRESH_VB, CHILD_VB, BATCHED_REFRESH_VB,
+             REFRESH_VB, ANCHOR_INPUT_VB, STANDALONE_REFRESH_VB - BATCHED_REFRESH_VB,
+             100 * (STANDALONE_REFRESH_VB - BATCHED_REFRESH_VB) / STANDALONE_REFRESH_VB))
+    rows = []
+    for name in VAULT_PROFILES:
+        p = vault_profile(name)
+        for feerate in (1, 10, 100):
+            c = maintenance_cost(p["refresh_blocks"], feerate=feerate)
+            rows.append({"profile": name, "label": p["label"], "delay": p["delay"],
+                         "refresh_blocks": p["refresh_blocks"],
+                         "refreshes_per_year": p["refreshes_per_year"],
+                         "stages_for_one_year": p["stages_for_one_year"],
+                         "exposure_window_blocks": p["exposure_window_blocks"],
+                         "min_spacing": p["min_spacing"], **c})
+    print(f"  {'profile':<9}{'delay':>6}{'refresh':>8}{'n/yr':>6}{'sat/vB':>7}"
+          f"{'package vB/yr':>14}{'package sat/yr':>15}{'batched sat/yr':>15}{'save':>7}")
+    for r in rows:
+        print(f"  {r['profile']:<9}{r['delay']:>6}{r['refresh_blocks']:>8}{r['refreshes_per_year']:>6.1f}"
+              f"{r['feerate_sat_vb']:>7}{r['standalone_package']['vb_per_year']:>14,.0f}"
+              f"{r['standalone_package']['sat_per_year']:>15,.0f}"
+              f"{r['batched_child']['sat_per_year']:>15,.0f}{r['saving_pct']:>6.1f}%")
+    std100 = next(r for r in rows if r["profile"] == "standard" and r["feerate_sat_vb"] == 100)
+    wk100 = next(r for r in rows if r["profile"] == "weekly" and r["feerate_sat_vb"] == 100)
+    bw100 = next(r for r in rows if r["profile"] == "biweekly" and r["feerate_sat_vb"] == 100)
+    print("  -> At 100 sat/vB the standard package costs %.2fM sat/yr (%.2f BTC); the 7-day profile "
+          "%.2fM sat/yr (%.0f%% less) and the 14-day profile %.2fM sat/yr (%.0f%% less) with the "
+          "batched child.\n     Trade-off: a longer delay keeps the hot leaf locked longer (delay_days) and "
+          "the exposure window W = delay - interval grows in blocks (504 / 1,008)."
+          % (std100["standalone_package"]["sat_per_year"] / 1e6,
+             std100["standalone_package"]["sat_per_year"] / 1e8,
+             wk100["batched_child"]["sat_per_year"] / 1e6,
+             100 * (1 - wk100["batched_child"]["sat_per_year"] / std100["standalone_package"]["sat_per_year"]),
+             bw100["batched_child"]["sat_per_year"] / 1e6,
+             100 * (1 - bw100["batched_child"]["sat_per_year"] / std100["standalone_package"]["sat_per_year"])))
+    out = {"id": "S10_fee_spike_profiles", "rows": rows,
+           "vb": {"refresh": REFRESH_VB, "child": CHILD_VB, "anchor_input": ANCHOR_INPUT_VB,
+                  "standalone_package": STANDALONE_REFRESH_VB, "batched": BATCHED_REFRESH_VB},
+           "profiles": {n: vault_profile(n) for n in VAULT_PROFILES}}
+    RESULTS["scenarios"].append(out)
+    return out
+
+
+# ======================================================================================
 # 11c. S8. The fee race compares two transaction shapes, and the thief chooses his
 # shape after the cancel is signed. This measures how far the 1 vB result travels.
 # ======================================================================================
@@ -870,6 +1082,93 @@ def scenario_shape_sensitivity():
 
 
 # ======================================================================================
+# 11d. S11. The optional 2-of-2 hot leaf: the thief pays for two keys, so the
+# cancel's f* drops below 1 even when the thief picks a 22-byte output.
+# ======================================================================================
+
+
+def scenario_hotkey_2of2():
+    hr("S11. Optional 2-of-2 hot leaf (phone key + 2FA/secure element key)")
+    note2 = VaultNote(hot_keys=[KEYS.pk(KEYS.hot), KEYS.pk(KEYS.hot2)])
+    dep = build_deposit(note=note2)
+    note_prev = [B.TxOut(dep["note_value"], note2.spk)]
+    dest = B.p2tr_scriptpubkey(B.taproot_tweak(KEYS.pk(k("merchant2")), None)[0])
+    v0_dest = v0_program(b"thief-2of2")
+    H_dep = 800_000
+
+    def theft(out_spk):
+        tx = spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 2_000, out_spk)],
+                       sequence=D_DELAY, version=2)
+        sign_hot_spend(tx, 0, note_prev, note2, [KEYS.hot, KEYS.hot2])
+        tx._prevouts = note_prev
+        return tx
+
+    steal = theft(dest)                   # both hot keys compromised: the worst case
+    steal_v0 = theft(v0_dest)
+    both_ok = B.verify_p2tr(steal, 0, note_prev)
+    both_ok_v0 = B.verify_p2tr(steal_v0, 0, note_prev)
+
+    # one key alone, or the wrong second key, has to fail
+    def rejects(build_witness):
+        tx = spend_one(dep["tx"], 0, [B.TxOut(dep["note_value"] - 2_000, dest)],
+                       sequence=D_DELAY, version=2)
+        build_witness(tx)
+        try:
+            B.verify_p2tr(tx, 0, note_prev)
+        except (B.ScriptError, ValueError):
+            return True
+        return False
+
+    def one_sig(tx):
+        s = sign_tapscript_leaf(tx, 0, note_prev, KEYS.hot, note2.leaves[0])
+        tx.inputs[0].witness = [s + b"\x01", note2.s_hot, note2.ctrl_hot]
+
+    def wrong_second_key(tx):
+        sa = sign_tapscript_leaf(tx, 0, note_prev, KEYS.hot, note2.leaves[0])
+        sb = sign_tapscript_leaf(tx, 0, note_prev, KEYS.fees[1], note2.leaves[0])
+        tx.inputs[0].witness = note2.witness_hot_2of2(sa, sb)
+
+    missing_rejected = rejects(one_sig)
+    wrong_rejected = rejects(wrong_second_key)
+
+    cancel = build_cancel(dep, fee_sats=500)
+    cancel_ok = B.verify_p2tr(cancel, 0, cancel._prevouts)
+    csv_before = csv_ok(steal, 0, H_dep, H_dep + D_DELAY - 1)
+    csv_at = csv_ok(steal, 0, H_dep, H_dep + D_DELAY)
+
+    f_p2tr = cancel.vsize() / steal.vsize()
+    f_v0 = cancel.vsize() / steal_v0.vsize()
+    print(f"  2-of-2 hot leaf: {note2.s_hot.hex()[:44]}… ({len(note2.s_hot)} bytes, delay {note2.delay})")
+    print(f"  both-signature theft verifies: P2TR out={both_ok}  v0 out={both_ok_v0}")
+    print(f"  one signature rejected: {missing_rejected}; wrong second key rejected: {wrong_rejected}")
+    print(f"  measured vB: cancel {cancel.vsize()} | 1-of-1 theft {138} (f*={cancel.vsize()/138:.3f}) | "
+          f"2-of-2 theft P2TR {steal.vsize()} (f*={f_p2tr:.3f}) | 2-of-2 theft v0 {steal_v0.vsize()} (f*={f_v0:.3f})")
+    print(f"  BIP-68: at hc+{D_DELAY-1} relayable={csv_before[0]} ({csv_before[1]}); at hc+{D_DELAY} "
+          f"relayable={csv_at[0]} ({csv_at[1]})")
+    print("  -> f* < 1 for the v0 shape too (1.087 with a 1-of-1 hot leaf): the cancel can now "
+          "outbid every single-note shape,\n     at %.1f%% of the note instead of %.1f%%. Still not a defence if both hot keys are "
+          "stolen; see README." % (100 * f_v0, 100 * 1.087))
+    out = {
+        "id": "S11_hotkey_2of2",
+        "hot_script_hex": note2.s_hot.hex(),
+        "note_address": note2.address,
+        "both_sigs_verify": both_ok and both_ok_v0,
+        "missing_sig_rejected": missing_rejected,
+        "wrong_second_key_rejected": wrong_rejected,
+        "cancel_vsize": cancel.vsize(),
+        "steal_vsize_p2tr": steal.vsize(),
+        "steal_vsize_v0": steal_v0.vsize(),
+        "f_star_p2tr": round(f_p2tr, 3),
+        "f_star_v0": round(f_v0, 3),
+        "f_star_1of1_p2tr": round(cancel.vsize() / 138, 3),
+        "csv_before_maturity": csv_before,
+        "csv_at_maturity": csv_at,
+    }
+    RESULTS["scenarios"].append(out)
+    return out
+
+
+# ======================================================================================
 # 12. Network checks against mempool.space. Off unless BX_NETWORK=1.
 # ======================================================================================
 
@@ -946,7 +1245,9 @@ def main():
     scenario_float_cap()
     scenario_full_chain()
     scenario_refresh_cost()
+    scenario_fee_spike_cost()
     scenario_shape_sensitivity()
+    scenario_hotkey_2of2()
     if os.environ.get("BX_NETWORK") == "1":
         network_checks()
     else:
