@@ -57,7 +57,9 @@ def main() -> int:
                          ("regtest_e2e_y9.py", "regtest-y9-results.json"),
                          ("psbt_node_check.py", "psbt-node-results.json"),
                          ("regtest_e2e_hardening.py", "regtest-hardening-results.json"),
-                         ("regtest_e2e_zeroburn.py", "regtest-zeroburn-results.json")):
+                         ("regtest_e2e_zeroburn.py", "regtest-zeroburn-results.json"),
+                         ("regtest_e2e_ladder.py", "regtest-ladder-results.json"),
+                         ("exp_v62_fixcheck.py", "exp_v62_fixcheck.json")):
         doc = load(path)
         core = core or doc.get("core_version")
         c = counted(doc)
@@ -69,6 +71,8 @@ def main() -> int:
     psbt = load("psbt-node-results.json")
     hardening = load("regtest-hardening-results.json")
     zeroburn = load("regtest-zeroburn-results.json")
+    ladder = load("regtest-ladder-results.json")
+    fixcheck = load("exp_v62_fixcheck.json")
 
     t0b = find(e2e, "T0b")
     t0c = find(e2e, "T0c")
@@ -86,15 +90,25 @@ def main() -> int:
     z1b = find(zeroburn, "Z1b")
     z2b = find(zeroburn, "Z2b")
     k1f = find(zeroburn, "K1f")
+    l1a = find(ladder, "L1a")
+    l3_15 = find(ladder, "L3[15]")
+    l5 = find(ladder, "L5")
+    l6 = find(ladder, "L6")
+    l7 = find(ladder, "L7")
+    l8b = find(ladder, "L8b")
+    f1 = find(fixcheck, "F1")
+    f2 = find(fixcheck, "F2")
 
     offline_code, offline_tail = run(["tests/run_tests.py"], "offline-tests-transcript.txt")
     demo_code, demo_tail = run([os.path.join("demo", "check_demo_js.py")],
                                "demo-check-transcript.txt")
+    pw_code, pw_tail = run([os.path.join("demo", "check_demo_playwright.py")],
+                           "demo-playwright-transcript.txt")
 
     summary = {
         "generated_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "core_version": core,
-        "what_this_is": "the fixed3 re-run plus the zero-burn/keypath round: every hardening claim checked against Bitcoin Core 32.1",
+        "what_this_is": "the fixed3 re-run plus the zero-burn/keypath round, the 0x81 fix check and the pre-maturity + 0x81 ladder round: every hardening claim checked against Bitcoin Core 32.1",
         "regtest_runs": runs,
         "regtest_total": {"passed": sum(r["passed"] for r in runs.values()),
                           "total": sum(r["total"] for r in runs.values())},
@@ -131,12 +145,31 @@ def main() -> int:
                 "test": z2b["name"], "ok": z2b["ok"], "detail": z2b["detail"]},
             "keypath_cancel_3of3_on_node": {
                 "test": k1f["name"], "ok": k1f["ok"], "detail": k1f["detail"]},
+            "pre_maturity_refuses_thief_at_tip_hc_plus_142": {
+                "test": l1a["name"], "ok": l1a["ok"], "detail": l1a["detail"]},
+            "buffered_0x81_rung_replaces_same_rate_thief": {
+                "test": l3_15["name"], "ok": l3_15["ok"], "detail": l3_15["detail"]},
+            "minimum_rung_bump_14_sat": {
+                "test": l5["name"], "ok": l5["ok"], "detail": l5["detail"]},
+            "cold_output_dust_boundary_330": {
+                "test": l6["name"], "ok": l6["ok"], "detail": l6["detail"]},
+            "tower_change_dust_boundary_330": {
+                "test": l7["name"], "ok": l7["ok"], "detail": l7["detail"]},
+            "tower_change_20_sat_vb_threshold_4754": {
+                "test": l8b["name"], "ok": l8b["ok"], "detail": l8b["detail"]},
+            "fixed_0x81_rung_accepted_and_mined": {
+                "test": f1["name"], "ok": f1["ok"], "detail": f1["detail"]},
+            "capture_of_fixed_0x81_rung_refused": {
+                "test": f2["name"], "ok": f2["ok"], "detail": f2["detail"]},
         },
+        "ladder_measurements": ladder.get("measurements"),
         "offline": {
             "run_tests": {"exit": offline_code, "tail": offline_tail,
                           "transcript": "docs/offline-tests-transcript.txt"},
             "demo_check": {"exit": demo_code, "tail": demo_tail,
                            "transcript": "docs/demo-check-transcript.txt"},
+            "demo_playwright": {"exit": pw_code, "tail": pw_tail,
+                                "transcript": "docs/demo-playwright-transcript.txt"},
         },
         "how_the_node_was_run": (
             "Core 32.1.0 regtest with the node's default settings; its policy is the "
@@ -147,15 +180,17 @@ def main() -> int:
             "default). Sharing one node over a long batch fails: regtest halves the subsidy "
             "every 150 blocks, so the later scripts build coinbase spends with negative "
             "outputs (bad-txns-vout-negative). "
-            "Every script writes its own result file and "
-            "run_regtest.sh keeps its transcript next to it."
+            "Every script writes its own result file and exits non-zero when any check fails, "
+            "and run_regtest.sh exits with the number of failed scripts and keeps each "
+            "transcript next to its result file."
         ),
     }
     with open(os.path.join(DOCS, "regtest-fixed3-results.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=1, ensure_ascii=False)
-    print("wrote docs/regtest-fixed3-results.json: regtest %d/%d, offline %s, demo %s"
+    print("wrote docs/regtest-fixed3-results.json: regtest %d/%d, offline %s, demo %s, playwright %s"
           % (summary["regtest_total"]["passed"], summary["regtest_total"]["total"],
-             offline_tail[-1] if offline_tail else "?", demo_tail[-1] if demo_tail else "?"))
+             offline_tail[-1] if offline_tail else "?", demo_tail[-1] if demo_tail else "?",
+             pw_tail[-1] if pw_tail else "?"))
 
     # ------------------------------------------------------------------ signet
     s_node = load("signet-results-node.json")
@@ -208,6 +243,9 @@ def main() -> int:
     print("wrote docs/signet-check-results.json: strict %d/%d, dryrun strict %d/%d"
           % (signet["tiers"]["node_strict_policy"]["passed"], signet["tiers"]["node_strict_policy"]["total"],
              signet["tiers"]["dryrun_strict_policy"]["passed"], signet["tiers"]["dryrun_strict_policy"]["total"]))
+    if offline_code or demo_code or pw_code:
+        print("FAILED: offline=%d demo=%d playwright=%d" % (offline_code, demo_code, pw_code))
+        return 1
     return 0
 
 

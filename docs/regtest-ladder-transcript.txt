@@ -1,0 +1,49 @@
+========================================================================================
+Bitcoin Core /Satoshi:32.1.0/ / pre-maturity move + geometric 0x81 ladder
+========================================================================================
+  OK L1a tip = hc+142: a delayed-hot thief at every bracket 1/5/15/50/150/500 sat/vB is refused as non-BIP68-final (no fee buys entry before maturity)
+      hc=131, tip=273 (= hc+142); allowed=1:False, 5:False, 15:False, 50:False, 150:False, 500:False; reason[500]=non-BIP68-final
+  OK L1b tip = hc+142: all six pre-signed 0x81 rungs (152..69,014 sat) are accepted unopposed; the unopposed move costs ceil(rate*137) sat (137..68,500)
+      allowed=[True, True, True, True, True, True]; rung fees=[152, 704, 2084, 6914, 20714, 69014]
+  OK L2a the 1 sat/vB rung (152 sat, 137 vB) confirms unopposed in the block after the last locked tip, returning 999,848 sat to cold
+      txid 487fc988cf00779c... err=None; conf=1, output=999848 sat, fee=152 sat, tip=274 (hc+143)
+  OK L2b once the rung confirms the thief's hot spend is dead for good (missing-inputs)
+      allowed=False, reason=missing-inputs
+  OK L3[1] thief-first: unbuffered 137 sat rung refused (insufficient fee); buffered rung 152 sat replaces the 138 sat thief (min 152 = thief+14), mines
+      thief 138 vB/551 WU fee 138 sat; rung 152 sat/137 vB/546 WU (eff 1.11 sat/vB); same-rate rung allowed=True; old-style allowed=False (insufficient fee); bisect min=152; lower rung refused=True; replaced=True; conf=1 out0=999,848
+  OK L4[1] rung-first: the same-rate thief (138 sat) is refused (insufficient fee); the smallest thief that replaces the rung is 166 sat (= 166), and it mines
+      rung 152 sat in mem=True; thief same-rate allowed=False (insufficient fee); bisect min thief=166 vs formula 166 (diagram ceil(rung*551/546)=154, bump rung+14=166); replaced=True; conf=1
+  OK L3[5] thief-first: unbuffered 685 sat rung refused (insufficient fee); buffered rung 704 sat replaces the 690 sat thief (min 704 = thief+14), mines
+      thief 138 vB/551 WU fee 690 sat; rung 704 sat/137 vB/546 WU (eff 5.14 sat/vB); same-rate rung allowed=True; old-style allowed=False (insufficient fee); bisect min=704; lower rung refused=True; replaced=True; conf=1 out0=999,296
+  OK L4[5] rung-first: the same-rate thief (690 sat) is refused (insufficient fee); the smallest thief that replaces the rung is 718 sat (= 718), and it mines
+      rung 704 sat in mem=True; thief same-rate allowed=False (insufficient fee); bisect min thief=718 vs formula 718 (diagram ceil(rung*551/546)=711, bump rung+14=718); replaced=True; conf=1
+  OK L3[15] thief-first: unbuffered 2055 sat rung refused (insufficient fee); buffered rung 2,084 sat replaces the 2,070 sat thief (min 2,084 = thief+14), mines
+      thief 138 vB/551 WU fee 2,070 sat; rung 2,084 sat/137 vB/546 WU (eff 15.21 sat/vB); same-rate rung allowed=True; old-style allowed=False (insufficient fee); bisect min=2,084; lower rung refused=True; replaced=True; conf=1 out0=997,916
+  OK L4[15] rung-first: the same-rate thief (2,070 sat) is refused (insufficient fee); the smallest thief that replaces the rung is 2,104 sat (= 2,104), and it mines
+      rung 2,084 sat in mem=True; thief same-rate allowed=False (insufficient fee); bisect min thief=2,104 vs formula 2,104 (diagram ceil(rung*551/546)=2,104, bump rung+14=2,098); replaced=True; conf=1
+  OK L3[50] thief-first: unbuffered 6850 sat rung refused (insufficient fee); buffered rung 6,914 sat replaces the 6,900 sat thief (min 6,914 = thief+14), mines
+      thief 138 vB/551 WU fee 6,900 sat; rung 6,914 sat/137 vB/546 WU (eff 50.47 sat/vB); same-rate rung allowed=True; old-style allowed=False (insufficient fee); bisect min=6,914; lower rung refused=True; replaced=True; conf=1 out0=993,086
+  OK L4[50] rung-first: the same-rate thief (6,900 sat) is refused (insufficient fee); the smallest thief that replaces the rung is 6,978 sat (= 6,978), and it mines
+      rung 6,914 sat in mem=True; thief same-rate allowed=False (insufficient fee); bisect min thief=6,978 vs formula 6,978 (diagram ceil(rung*551/546)=6,978, bump rung+14=6,928); replaced=True; conf=1
+  OK L3[150] thief-first: unbuffered 20550 sat rung refused (insufficient fee); buffered rung 20,714 sat replaces the 20,700 sat thief (min 20,714 = thief+14), mines
+      thief 138 vB/551 WU fee 20,700 sat; rung 20,714 sat/137 vB/546 WU (eff 151.20 sat/vB); same-rate rung allowed=True; old-style allowed=False (insufficient fee); bisect min=20,714; lower rung refused=True; replaced=True; conf=1 out0=979,286
+  OK L4[150] rung-first: the same-rate thief (20,700 sat) is refused (insufficient fee); the smallest thief that replaces the rung is 20,904 sat (= 20,904), and it mines
+      rung 20,714 sat in mem=True; thief same-rate allowed=False (insufficient fee); bisect min thief=20,904 vs formula 20,904 (diagram ceil(rung*551/546)=20,904, bump rung+14=20,728); replaced=True; conf=1
+  OK L3[500] thief-first: unbuffered 68500 sat rung refused (insufficient fee); buffered rung 69,014 sat replaces the 69,000 sat thief (min 69,014 = thief+14), mines
+      thief 138 vB/551 WU fee 69,000 sat; rung 69,014 sat/137 vB/546 WU (eff 503.75 sat/vB); same-rate rung allowed=True; old-style allowed=False (insufficient fee); bisect min=69,014; lower rung refused=True; replaced=True; conf=1 out0=930,986
+  OK L4[500] rung-first: the same-rate thief (69,000 sat) is refused (insufficient fee); the smallest thief that replaces the rung is 69,646 sat (= 69,646), and it mines
+      rung 69,014 sat in mem=True; thief same-rate allowed=False (insufficient fee); bisect min thief=69,646 vs formula 69,646 (diagram ceil(rung*551/546)=69,646, bump rung+14=69,028); replaced=True; conf=1
+  OK L5 minimum bump between two 137-vB 0x81 rungs is 14 sat (1,000 -> 1,014); 1,013 sat is refused with insufficient fee (+1 sat is not enough)
+      base fee 1,000 sat in mem=True; bisect min second fee=1,014 (delta 14); 1,013 allowed=False reason=insufficient fee; Core 32.1 incrementalrelayfee=1e-06 BTC/kvB = 0.1 sat/vB, ceil(0.1*137)=14
+  OK L6 dust boundary: a 330-sat P2TR cold output relays and 329 sat is refused as dust; build_single_cancel accepts the 330-sat one and refuses the 329-sat one
+      output 330 allowed=True; output 329 allowed=False (dust); builder accepts 330=True, refuses 329=True
+  OK L7 tower-change boundary (0x83, 238 vB / 949 WU): 330 sat change relays, 329 sat is refused as dust; the builder refuses 329
+      vsize=238 weight=949 change=330 allowed=True; change=329 allowed=False (dust); builder refused 329=True
+  OK L8a at a 20 sat/vB thief (2,760 sat): the buffered 0x81 rung is 20*138+14 = 2,774 sat, replaces the thief and confirms (1,980 sat cheaper than the tower-change shape)
+      thief fee 2,760 sat; rung fee 2,774 sat (f*=1.005), vsize 137 vB, allowed=True, replaced=True, conf=1, err=None
+  OK L8b the same 20 sat/vB thief against the 0x83 tower-change cancel (238 vB, 949 WU): 4,753 sat is refused, 4,754 sat replaces and mines, change 15,246 sat returned to the tower
+      4,753 allowed=False (replacement-failed); 4,754 allowed=True; replaced=True; vsize=238 weight=949; out cold=1,000,000, change=15,246 (20,000-4,754); f*=4,754/2,760=1.722 vs rung f*=2,774/2,760=1.005
+  OK L9 ceiling: a thief at 500.01 sat/vB (69,002 sat) cannot be replaced by the top rung (69,014 sat; the minimum is 69,016 sat) - uncovered above the 500 sat/vB bracket
+      thief fee 69,002 sat in mem=True; top rung 69,014 sat allowed=False (insufficient fee); minimum 69,016 sat
+
+=== regtest ladder: 22/22 ===

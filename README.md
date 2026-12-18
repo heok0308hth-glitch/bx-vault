@@ -68,13 +68,19 @@ because Revault's manager spend is a P2WSH script with a CSV.
 > vsize of the theft, which is only the price of winning if the defender can
 > sign a fresh cancel at any fee when the theft appears, i.e. the cold key is
 > online. The cancels this repository ships are pre-signed with the fee fixed at
-> signing (the ladder tops out at 13,700 sat). Raising the bid later needs
-> outside money. Measured on Bitcoin Core 32.1 after the note matures, against a
-> 138-vB theft at 20 sat/vB (2,760 sat): the 238-vB tower shape needs 4,754 sat
-> (`f*` = 1.722) and the 303-vB self-rescue package needs 6,051 sat (`f*` =
-> 2.192). Core replaces by feerate diagram in weight units (the theft is 551 WU,
-> the tower cancel 949 WU, the package 1,208 WU), which is why each minimum is a
-> few satoshis below 20 sat/vB times the vsize. With the shipped shapes the
+> signing (the default ladder at 1/5/20/100 sat/vB tops out at 13,814 sat; a
+> 500 sat/vB bracket is 69,014 sat - see the ladder table in Round 5). Raising
+> the bid later needs outside money. Measured on Bitcoin Core 32.1 after the
+> note matures, against a 138-vB theft at 20 sat/vB (2,760 sat): the 238-vB
+> tower shape needs 4,754 sat (`f*` = 1.722) and the 303-vB self-rescue package
+> needs 6,051 sat (`f*` = 2.192). Core replaces by feerate diagram in weight
+> units (the theft is 551 WU, the tower cancel 949 WU, the package 1,208 WU)
+> **and** demands the old fee plus incrementalrelayfee (0.1 sat/vB on Core 32.1,
+> not 1 sat/vB) times the new vsize:
+> `min = max(ceil(old_fee * new_WU / old_WU), old_fee + ceil(0.1 * new_vsize))`.
+> Against that 20 sat/vB thief the 137-vB 0x81 rung needs 2,774 sat
+> (`f*` = 1.005) and replaces it, while the tower shape needs 4,754 sat (4,753
+> is refused; `regtest_e2e_ladder.py` L8a/L8b). With the shipped shapes the
 > defender pays more than the thief, not 59-99% of the note.
 
 **The delay counts from confirmation.** Once a note is older than the delay,
@@ -246,9 +252,14 @@ verified.
 than against itself: BIP-340 19/19 (including 8 byte-exact signature
 reproductions), BIP-341 scriptPubKey 7/7, key-path sigMsg and sighash 7/7,
 witness bytes 7/7, plus tree and control-block consistency, 66/66 in all.
-`tests/run_tests.py` runs them together with the codec, vault, refresh and psbt
-suites and the conformance set: 111/111 (codec 28, vault 22, refresh 31, psbt 30),
-with the 66 vectors and the 7 conformance cases also passing.
+`tests/run_tests.py` runs them together with the codec, vault, refresh, psbt,
+CI-contract and hygiene suites and the conformance set: 130/130 (codec 28,
+vault 26, refresh 31, psbt 30, ci contract 13, hygiene 2), with the 66 vectors
+and the 7 conformance cases also passing. `tests/test_ci_contract.py` pins the
+workflow contract (every regtest script exits non-zero on a failed check, the
+workflows run the demo and the ladder, run_regtest.sh keeps its exit status);
+`tests/test_hygiene.py` scans the repository text for personal identifiers and
+AI-tool traces (0 hits).
 
 `tests/test_conformance.py` checks the five taproot rules a verifier written
 from the same code as the signer gets wrong: a 65-byte key-path signature with
@@ -274,10 +285,17 @@ three the second review was missing: a 0-sat ephemeral-dust anchor that really
 confirms (8/8 in `docs/regtest-y9-transcript.txt`, with the bump ladder and the BIP-68 stage spacing). `regtest_e2e_hardening.py` adds the three hardening
 paths on the node: the 2-of-2 hot leaf, the 7-day / 14-day profiles, the
 batched refresh child, and multi-tower BIP-125 escalation (13/13 in
-`docs/regtest-hardening-transcript.txt`). Transcripts and result files are in
-`docs/`; `python3 make_summary.py` collects them into
-`docs/regtest-fixed3-results.json` (61/61 on the node: 15 + 6 + 13 + 8 + 6 + 13)
-so the numbers below have one file behind them.
+`docs/regtest-hardening-transcript.txt`). `regtest_e2e_ladder.py` adds 22 checks
+for the pre-maturity move and the geometric 0x81 ladder: at tip `hc+142` a thief
+at every bracket is refused `non-BIP68-final`, six brackets are raced both ways
+against the same-rate thief, the +14-sat minimum bump and the 330-sat dust
+boundaries are measured, and the 20 sat/vB tower threshold is 4,754 sat
+(22/22 in `docs/regtest-ladder-transcript.txt`). `exp_v62_fixcheck.py` checks
+the 0x81 100 sat/vB rung (accepted and mined) and its capture (refused)
+(2/2). Transcripts and result files are in `docs/`; `python3 make_summary.py`
+collects them into `docs/regtest-fixed3-results.json` (98/98 on the node:
+15 + 6 + 13 + 8 + 6 + 13 + 13 + 22 + 2) so the numbers below have one file
+behind them.
 
 ### The four defects review v3 found
 
@@ -317,9 +335,9 @@ builds the flow for Signet's parameters (`tb1p`, `tb` hrp), verifies every
 signature offline, and offers each transaction to whatever signet endpoint is
 available: a node in signet mode, the public index, a faucet-funded coin.
 `test_signet_dryrun.py` is the assertion harness, and `run_signet.sh` starts the
-two nodes both need. Full account in `docs/SIGNET_GUIDE.md`; counts are 25/25 for
-the signet-mode pass, 36/36 with coins and a miner, 28/28 and 39/39 for the dry
-run.
+two nodes both need. Full account in `docs/SIGNET_GUIDE.md`; counts are 14/14
+for the offline tier (11 kit checks + 3 public reads), 25/25 for the signet-mode
+pass, 36/36 with coins and a miner, 28/28 and 39/39 for the dry run.
 
 Two things signet changed, both measured on Core 32.1 and both kept in the code:
 
@@ -350,7 +368,8 @@ every block). The last tier still runs on
 signet is a read-only oracle, and the coins on the public chain need one faucet
 press: `python3 signet_e2e.py --fund-txid <txid> --wait 900` is that step.
 
-The public chain itself, read-only: tip `335583`, `1 sat/vB` recommended, the
+The public chain itself, read-only (last run 2026-12-18 23:28 KST): tip
+`335747`, `1 sat/vB` recommended, the
 note address `tb1p89qavlew8f...9ucqpj63gk` resolves with 0 funded, and the
 deposit and cancel POSTed to `/tx` came back
 `{"code":-25,"message":"bad-txns-inputs-missingorspent"}` - a synced signet node
@@ -512,7 +531,7 @@ directory swap rejected by `expand_tx`, `verify`, `build_signed_tx` and `sign`,
 the old sequential id (`recipient=1`) rejected even when the directory maps it
 to a real script, and an epoch-salt round trip plus wrong-salt rejection. The
 demo page implements `recipientTag` in JavaScript and its expectation block
-was regenerated (`check_demo_js.py`: 31 expectations, 28/28 self-test, 0
+was regenerated (`check_demo_js.py`: 36 expectations, 31/31 self-test, 0
 failed).
 
 What remains: 32 bits is not collision-resistant. A chosen attacker script can
@@ -546,14 +565,18 @@ input). On Core 32.1 the cancel alone is refused (min relay fee), the 1P1C
 package [cancel, child] is accepted (303 vB, 400 sat = 1.32 sat/vB), mines,
 and returns the full note to cold with 9,600 sat change to the backup key (Z2).
 `build_tiered_cancels(fee_rates=[...])` pre-signs a ladder of cancels at
-deposit time. They are now signed `SIGHASH_ALL|ANYONECANPAY` (0x81): a 0x83 rung
+deposit time. They are signed `SIGHASH_ALL|ANYONECANPAY` (0x81): a 0x83 rung
 with its fee inside lets whoever holds it add an input and a change output and
-keep the fee (measured on Core 32.1: 13,676 of 13,700 sat taken, the cancel left
-at 0.1008 sat/vB, accepted and mined). `SIGHASH_ALL` fixes the output set, so an
-added fee input can only raise the fee. The 0-fee single cancel used for tower
-change stays 0x83, where no fee is there to take. The ladder rungs are 137 vB
-each: 1/5/20/100 sat/vB = 137/685/2,740/13,700 sat; at 2/10/50 sat/vB each rung
-replaced the previous by BIP-125 and the top one confirmed (Z3).
+keep the fee (measured on Core 32.1: 13,676 of the old 13,700-sat rung taken,
+the cancel left at 0.1008 sat/vB, accepted and mined). `SIGHASH_ALL` fixes the
+output set, so an added fee input can only raise the fee. The 0-fee single
+cancel used for tower change stays 0x83, where no fee is there to take. Each
+rung is 137 vB (546 WU) and its fee is `ceil(rate * 138) + 14` sat, not
+`ceil(rate * 137)`: Core 32.1 requires a replacement to pay the old fee plus
+incrementalrelayfee (0.1 sat/vB) times its own vsize, so a rung matching a
+138-vB thief's nominal rate lost by 14 sat. The six-bracket table, the
+pre-maturity primary defence and the boundary measurements are in Round 5
+below.
 
 What remains: the burn is gone, the fee is not - a tower still spends real
 sats, and if every tower is down *and* the user's cold/backup wallet is offline
@@ -603,6 +626,75 @@ from a channel the directory does not control; SAS is a 1e-6 / 2**-24 check,
 not authentication, and can be relayed if the comparison channel is
 compromised. SMS plaintext privacy and change-address reuse are unchanged.
 
+## Round 5: the pre-maturity move (primary) and the 0x81 ladder (insurance)
+
+Measured on Core 32.1 (`regtest_e2e_ladder.py` 22/22, `vault_proto.py` S15,
+`docs/regtest-ladder-results.json`).
+
+**Primary defence: move the note before maturity.** At tip `hc+142` a
+delayed-hot thief is refused `non-BIP68-final` at every bracket tested
+(1/5/15/50/150/500 sat/vB), while six pre-signed 0x81 rungs are accepted
+(L1a/L1b). At tip `hc+143` the mempool accepts the thief because BIP-68 is
+judged against `tip+1`, so `hc+142` is the last unopposed tip. The cheapest
+rung (152 sat) is accepted and mines unopposed in the block after it, and the
+thief is dead for good (`missing-inputs`) (L2a/L2b). Before maturity the move
+costs `ceil(rate * 137)` sat - 137 / 685 / 2,055 / 6,850 / 20,550 / 68,500 sat
+- with no +14-sat buffer and no race.
+
+**Insurance if the deadline is missed: the geometric 0x81 ladder.** Brackets
+1/5/15/50/150/500 sat/vB, note 1,000,000 sat, thief 138 vB (551 WU), rung
+137 vB (546 WU), all signed 0x81 at deposit (S15, L3/L4):
+
+| bracket (sat/vB) | thief fee (sat) | rung fee (sat) | rung f* | % of 1M note | tower-change min (238 vB / 949 WU) | package min (303 vB / 1,208 WU) | next rung for a thief at bracket+0.01 |
+|---|---|---|---|---|---|---|---|
+| 1 | 138 | 152 | 1.101 | 0.015% | 238 (f* 1.725) | 303 (f* 2.196) | 704 sat (5.03x) |
+| 5 | 690 | 704 | 1.020 | 0.070% | 1,189 (1.723) | 1,513 (2.193) | 2,084 (3.01x) |
+| 15 | 2,070 | 2,084 | 1.007 | 0.208% | 3,566 (1.723) | 4,539 (2.193) | 6,914 (3.34x) |
+| 50 | 6,900 | 6,914 | 1.002 | 0.691% | 11,885 (1.722) | 15,128 (2.192) | 20,714 (3.00x) |
+| 150 | 20,700 | 20,714 | 1.001 | 2.071% | 35,653 (1.722) | 45,383 (2.192) | 69,014 (3.33x) |
+| 500 | 69,000 | 69,014 | 1.000 | 6.901% | 118,841 (1.722) | 151,275 (2.192) | uncovered |
+
+What the node measured, and what it changes:
+
+* **Core 32.1 incrementalrelayfee is 0.1 sat/vB, not 1.** `getmempoolinfo`
+  reports `1e-6 BTC/kvB` for both `minrelaytxfee` and `incrementalrelayfee`.
+  A replacement must improve the feerate diagram in WU **and** pay the old fee
+  plus `ceil(0.1 * new_vsize)` sat. For a 137-vB rung that is +14 sat: two
+  same-shape rungs go 1,000 -> 1,014 sat and 1,013 is refused `insufficient fee`
+  (L5).
+* **A same-rate rung loses without the buffer.** The WU diagram alone would
+  let a 137-vB rung (546 WU) beat a 138-vB thief (551 WU) at the same nominal
+  rate (`ceil(thief * 546/551) <= thief`), but the +14 rule dominates. At all
+  six brackets the unbuffered rung `ceil(rate*137)` was refused
+  `insufficient fee`; the buffered rung `ceil(rate*138)+14` was accepted,
+  replaced the thief, and mined (L3: bisection minimum = 152/704/2,084/6,914/
+  20,714/69,014 sat, exactly thief fee + 14).
+* **The reverse direction is asymmetric.** With the rung already in the
+  mempool, a thief at the same nominal rate is refused `insufficient fee` at
+  every bracket (L4). The smallest thief fee that replaces the rung is
+  `max(ceil(rung_fee * 551/546), rung_fee + 14)` = 166 / 718 / 2,104 / 6,978 /
+  20,904 / 69,646 sat; the bump dominates at 1-5 sat/vB and the WU diagram at
+  15-500 sat/vB, and each measured minimum matched the formula and mined.
+* **Insurance overhead is small; the ladder ceiling is not.** The ladder rung
+  costs the thief-sized fee plus the 14-sat buffer, 15/19/29/64/164/514 sat more
+  than the unopposed pre-maturity move (0.0015%-0.051% of a 1M-sat note). But a
+  thief just above a bracket forces the next rung: 3.00-3.34x the thief's fee
+  at the middle/top brackets and 5.03x at the bottom, and above 500 sat/vB the
+  ladder is uncovered - a 500.01 sat/vB thief (69,002 sat) beats the top rung
+  (69,014 sat; the minimum is 69,016), refused `insufficient fee` (L9). The
+  top bracket has to be chosen against the threat you are willing to cover.
+* **Tower-change versus rung at a 20 sat/vB thief (2,760 sat).** The buffered
+  0x81 rung is 2,774 sat and replaces (L8a); the 0x83 tower-change cancel
+  (238 vB, 949 WU) is refused at 4,753 sat and replaces at 4,754 sat
+  (`f* = 1.722`), returning 15,246 sat change from a 20,000-sat UTXO (L8b) -
+  1,980 sat more than the rung. The self-rescue 1P1C package (303 vB, 1,208 WU)
+  needs 6,051 sat (`f* = 2.192`).
+* **Dust boundaries.** A 330-sat P2TR cold output relays and 329 sat is refused
+  `dust` (L6); `build_single_cancel` refuses a fee-paying cancel that would
+  leave less than 330 sat. The 0x83 tower change has the same boundary
+  (330 sat relays, 329 refused and rejected by `attach_tower_fee_with_change`;
+  L7).
+
 ## Where this does not work
 
 * **The thief's fee race is lowered, not solved.** `f* = 0.993` is a ratio of two shapes,
@@ -620,14 +712,18 @@ compromised. SMS plaintext privacy and change-address reuse are unchanged.
   0.590 (Round 4b), still at 59% of the note. The only real defence is moving
   the coins before maturity, and that depends on the client being online.
   Refresh interval must be shorter than the delay, or the note is simply a hot
-  wallet.
+  wallet. A pre-signed 0x81 ladder (Round 5) is insurance only up to its top
+  bracket: a thief just above a bracket forces the next rung (3.0-3.34x at the
+  middle/top brackets, 5.03x at the bottom), and a thief above 500 sat/vB is
+  not covered by that ladder at all (L9).
 * **Refreshing costs money, less with profiles and batching.** One refresh per
   note is 137 vB through the cold leaf, or 303 vB as a 1P1C package through
   the refresh chain (150 + 153), or 191 vB with the batched child (150 + 41);
   the whole burn is the fee at the chosen feerate (the 0-sat anchor carries no
   value, so nothing leaves the note). At a daily delay with a 12-hour refresh
   that is 730 refreshes a year: 221,190 vB/yr package (139,430 batched), about
-  $97 a year at 1 sat/vB and $9.7k at 100 sat/vB (at $43,899/BTC). The 7-day
+  $97 a year at 1 sat/vB and $9.7k at 100 sat/vB (at $43,899/BTC - CoinGecko,
+  18:33 UTC on 2026-12-05; an illustrative conversion, not a 2026-12-16 close). The 7-day
   profile (504-block refresh) is 104.3 refreshes a year: 31,599 vB/yr package
   (3.16M sat/yr at 100 sat/vB; 1.99M batched, 91% below the standard package);
   the 14-day profile (1,008) is 15,799 vB/yr (1.58M sat/yr package; 996k
@@ -772,20 +868,34 @@ it did not compute is a picture, not a demo. No build step, no network, no login
                        or the spacing re-signs them and the txids move.
 ③ bx1                  the 80-byte message, and two buttons that make the
                        signature fail: one more satoshi, one flipped bit.
+④ the 0x81 ladder     six rungs (1/5/15/50/150/500 sat/vB), fees 152..69,014 sat,
+   and the f* fix      0x81 hash type, the same-rate thief fee and the cold
+                       return; the corrected f*: tower 4,754 sat / 1.722, CPFP
+                       package 6,051 sat / 2.192. A footer repeats the verified
+                       counts (offline, regtest + fixcheck, signet, self test).
 ```
 
-The page carries a self test that runs on load and reports 28/28: the note
+The page carries a self test that runs on load and reports 31/31: the note
 address, merkle root and control block, the deposit's txid, size, anchor and
 fee, the four cancels' txids, the three stages' txids and nSequence, the
-refresh and cancel sizes, and the bx1 blob all have to match values taken from
-the Python in this repository. `demo/gen_expect.py` writes that block from
-`btclib_min.py`, `vault_proto.py`, `refresh_chain.py` and `smscodec.py`;
+refresh and cancel sizes, the bx1 blob, the six 0x81 ladder rungs (152/704/
+2,084/6,914/20,714/69,014 sat; 137 vB, 546 WU, hash byte 0x81) and the corrected
+f* values (tower 4,754/1.722, package 6,051/2.192) all have to match values
+taken from the Python in this repository. `demo/gen_expect.py` writes that
+block (36 values) from `btclib_min.py`, `vault_proto.py`, `refresh_chain.py`,
+`smscodec.py` and the docs result files (for the footer counts);
 `demo/check_demo_js.py` recomputes it and fails if the page has drifted, so the
 page can never agree with itself instead of with the prototype. The same script
 runs the page's four script blocks under quickjs with a DOM shim and checks the
 rest: the timetable model's burn blocks and tower lead against
 `refresh_chain.burn_blocks()` and `tower_response()`, all 16 scene x spacing
-combinations rendered, the slider, a re-priced note, and the tamper buttons.
+combinations rendered, the slider, a re-priced note, the ladder table, the f*
+line, the footer counts, and the tamper buttons. `demo/check_demo_playwright.py`
+opens the same file as `file://` in headless Chromium and checks what quickjs
+cannot: 0 console errors, 0 page errors, 0 failed requests, the self-test badge,
+8 signed-transaction rows, the ladder/f*/footer text, scene and spacing radios,
+the height slider, a re-priced note (ladder returns move with it), the three
+bx1 buttons and a 390-px viewport with no horizontal overflow.
 `demo/check_timetable_node.js` is the same harness for node where node is
 installed. The v4 page is kept as `demo/bx_vault_demo_v4.html` for comparison.
 
@@ -851,10 +961,17 @@ Consequences, stated plainly:
 
 This is a transport for someone else's self-custody, not a wallet. Whether a
 relay exists, and who runs it, is a separate question. The alternative in the
-field is custodial: a USSD service that holds the keys, and that stops working
-when its server breaks. In August 2026 one such service suspended receiving
-after a server-side CVE. A signed payload has no such server to compromise —
-only a relay that can say no.
+field is custodial: Machankura, a USSD wallet that describes itself as fully
+custodial (`8333.mobi/faqs`), runs its own Lightning nodes and holds users'
+keys, and its service depends on its servers and the carriers' USSD gateways.
+In August 2026 Machankura temporarily disabled some receive paths while it
+applied a fix, and restored two-way sending and receiving the following week
+(Blink Weekly Brief 2026/33, 16 August 2026; African Bitcoiners, 15 August
+2026). That week BTCPay Server published an advisory (7 August 2026) for a
+critical vulnerability in all versions before 2.4.2 that let an unauthenticated
+attacker obtain LND macaroon credentials; the public reports we found do not
+say that Machankura's interruption was caused by that vulnerability. A signed
+payload has no such server to compromise - only a relay that can say no.
 
 ## Running it
 
@@ -862,16 +979,18 @@ Standard library only. Python 3.10 or newer.
 
 ```bash
 python3 test_vectors.py        # official BIP-340 / BIP-341 vectors, 66/66
-python3 vault_proto.py         # S1-S14: sizes, float cap, pinning, refresh cost,
+python3 vault_proto.py         # S1-S15: sizes, float cap, pinning, refresh cost,
                                #         shape sensitivity, k-of-k leaf, fee-spike profiles,
-                               #         zero-burn single cancel, key-path cancel
+                               #         zero-burn single cancel, key-path cancel, ladder
 python3 refresh_chain.py       # S9 + S12: the pre-signed refresh chain, profiles,
                                #         batched child, multi-tower escalation, zero-burn (offline)
 python3 psbt_export.py         # the deposit, cancel, refresh and voucher PSBTs
 python3 smscodec.py            # sign a payment, print the SMS, verify it back
-python3 tests/run_tests.py     # everything: codec, vault, refresh, psbt, vectors (111/111)
+python3 tests/run_tests.py     # everything: codec, vault, refresh, psbt, CI contract, hygiene,
+                               #           vectors, conformance (130/130 + 66/66 + 7/7)
 python3 demo/gen_expect.py     # rewrite the demo's expectation block from Python
-python3 demo/check_demo_js.py  # the demo page, headless (needs the quickjs package)
+python3 demo/check_demo_js.py  # quickjs: the demo page against the prototype, 0 failed
+python3 demo/check_demo_playwright.py  # headless Chromium: console errors 0, UI, counts
 ```
 
 `vault_proto.py` runs offline. `BX_NETWORK=1 python3 vault_proto.py` additionally
@@ -888,10 +1007,11 @@ tar xzf bitcoin-32.1-x86_64-linux-gnu.tar.gz
 cd ..
 sh run_regtest.sh regtest_e2e.py regtest_e2e_extra.py regtest_e2e_refresh.py \
                  regtest_e2e_y9.py psbt_node_check.py regtest_e2e_hardening.py \
-                 regtest_e2e_zeroburn.py
-                               # 15/15, 6/6, 13/13, 8/8, 6/6, 13/13, 13/13 = 74/74
-                               # each script gets its own fresh node (FRESH=1)
-python3 make_summary.py        # docs/regtest-fixed3-results.json (74/74), docs/signet-check-results.json
+                 regtest_e2e_zeroburn.py exp_v62_fixcheck.py regtest_e2e_ladder.py
+                               # 15/15, 6/6, 13/13, 8/8, 6/6, 13/13, 13/13, 2/2, 22/22 = 98/98
+                               # each script gets its own fresh node (FRESH=1); a failed
+                               # script exits non-zero and run_regtest.sh exits with the count
+python3 make_summary.py        # docs/regtest-fixed3-results.json (98/98), docs/signet-check-results.json
 ```
 
 Signet needs no coins and no sync for the first two tiers, and one faucet press
@@ -940,17 +1060,24 @@ regtest_e2e_hardening.py  2-of-2 hot leaf, long-delay profiles, batched child,
                      multi-tower BIP-125 escalation on a real node (H1-H3)
 regtest_e2e_zeroburn.py  0x83 zero-fee single cancel with tower change, no-tower CPFP
                      self rescue, 0x81 fee ladder, 3-of-3 leaf + key-path cancel (Z1-Z3, K1)
+regtest_e2e_ladder.py  pre-maturity at hc+142, six-bracket 0x81 ladder races both ways,
+                     +14-sat bump, 330-sat dust boundaries, 20 sat/vB tower threshold,
+                     the 500.01 sat/vB ceiling (L1-L9, 22 checks)
+exp_v62_fixcheck.py  0x81 100 sat/vB rung accepted and mined; capture refused (F1/F2)
 regtest_diag_probe.py  the two policy questions asked before the design (P1-P3)
 make_summary.py      collects docs/*.json into the two summary files
-demo/                bx_vault_demo.html (the timetable, one file, no server),
+run_regtest.sh       fresh node per script (FRESH=1); exits with the failed-script count
+demo/                bx_vault_demo.html (timetable + signed txs + bx1 + ladder, one file),
                      bx_vault_demo_v4.html (the previous page, kept),
                      gen_expect.py (writes the page's expectation block),
-                     check_demo_js.py (the same numbers, checked headlessly),
+                     check_demo_js.py (the same numbers, checked with quickjs),
+                     check_demo_playwright.py (the page in headless Chromium),
                      timetable_model.js + check_timetable_node.js (the model,
                      and the same check under node where node exists)
-tests/               codec, vault, refresh, psbt and conformance tests, plus a runner
+tests/               codec, vault, refresh, psbt, conformance, CI-contract and hygiene
+                     tests, plus a runner
 vectors/             BIP-340, BIP-341, BIP-174 and BIP-371 official test data
-docs/                regtest transcripts and result files
+docs/                regtest / signet transcripts and result files, demo transcripts
 ```
 
 ## References
@@ -967,6 +1094,13 @@ docs/                regtest transcripts and result files
   [vaults](https://bitcoinops.org/en/topics/vaults/)
 * [The unsuitability of pre-signed transactions for vaults](https://delvingbitcoin.org/t/the-unsuitability-of-presigned-transactions-for-vaults/113)
 * Bitcoin Core 28.0 release notes (TRUC standard, limited 1P1C)
+* Price illustration: $43,899/BTC is the CoinGecko reading at 18:33 UTC on
+  2026-12-05 (11.95% daily drop), as reported at
+  `bitcoinfoundation.org/news/bitcoin/encryption-fears-drive-bitcoin-down-12-as-rebound-above-44k-fades/`
+* Machankura custody: its FAQ (`8333.mobi/faqs`) says "fully custodial"; the
+  August 2026 interruption and restoration: Blink Weekly Brief 2026/33 (16 Aug
+  2026), African Bitcoiners (15 Aug 2026); BTCPay Server security advisory
+  (7 Aug 2026, `blog.btcpayserver.org/security-advisory-btcpay-server-2-4-2/`)
 
 ## License
 

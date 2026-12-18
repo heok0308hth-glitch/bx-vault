@@ -1,5 +1,5 @@
-  ok   expect block equals the Python prototype             31 values, drift: none
-  ok   core vs prototype                                    28/28
+  ok   expect block equals the Python prototype             36 values, drift: none
+  ok   core vs prototype                                    31/31
   ok   model delay is the note's delay                      144 vs 144
   ok   model interval is 72                                 72
   ok   burn to hot spend at spacing 0                       146 vs 146
@@ -16,7 +16,7 @@
   ok   early scene with spacing 72 cannot alarm             
   ok   thief scene: burn matches burn_blocks                타워가 없으면 도둑은 252블록에 가져갑니다. R1 뒤 216블록, 약 1.5일.
   ok   refused scene has no events                          
-  ok   self-test badge                                      자체 검증 28/28 · Python 원형과 바이트 일치
+  ok   self-test badge                                      자체 검증 31/31 · Python 원형과 바이트 일치
   ok   no id was asked for and missing                      []
   ok   all 16 scene x spacing combinations render           16/16
   ok   slider at 10: the note is still locked                 블록 10 · 예치 +10   자금 예치 노트   hot 리프 잠김, 134블록 남음   타워 조용함 
@@ -41,5 +41,8 @@
   ok   one more satoshi fails the signature                 실패 — 금액 1 sat을 바꾸자 서명이 맞지 않는다. 바이트가 바뀌면 서명도 바뀌어야 한다.
   ok   a flipped bit fails the signature                    실패 — 서명 1비트를 뒤집으면 검증이 거절한다.
   ok   reset restores the check                             서명 통과 — 금액·목적지·수수료가 64바이트 서명에 묶여 있습니다.
+  ok   ladder table: six 0x81 rungs 152..69,014 sat         0x81 rows=6
+  ok   f* correction: tower 4,754/1.722, package 6,051/2.192  f* 정정  · 20 sat/vB 도둑 2,760 sat 기준: 타워 변경 238 vB/949 WU → 4,754 sat (f* 1.722
+  ok   footer counts equal docs results                     검증 수치 — 오프라인 130/130 · BIP 벡터 66/66 · conformance 7/7 · Core 32.1 regtest 96/9
 
 0 failed

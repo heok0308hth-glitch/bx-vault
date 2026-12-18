@@ -60,7 +60,7 @@
   {
    "name": "P1 the public signet index answers with a chain height and feerates",
    "ok": true,
-   "detail": "tip=335738 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}"
+   "detail": "tip=335747 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}"
   },
   {
    "name": "P2 the public index resolves the deposit address",
@@ -194,7 +194,7 @@
   "delayed_hot": 138
  },
  "network": {
-  "public_tip": 335738,
+  "public_tip": 335747,
   "public_fees": {
    "fastestFee": 1,
    "halfHourFee": 1,

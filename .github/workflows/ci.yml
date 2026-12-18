@@ -27,5 +27,35 @@ jobs:
       - name: official BIP-340 / BIP-341 vectors
         run: python3 test_vectors.py
 
-      - name: unit tests and scenario runners
+      - name: unit tests, scenario runners, CI contract and hygiene
         run: python3 tests/run_tests.py
+
+      - name: install quickjs for the demo self-check
+        run: python3 -m pip install quickjs
+
+      - name: demo page against the Python prototype (quickjs)
+        run: python3 demo/check_demo_js.py
+
+      - name: offline Signet dry run (no node, no network)
+        run: python3 test_signet_dryrun.py --json "$RUNNER_TEMP/signet-dryrun-ci.json"
+
+  demo-browser:
+    name: demo in headless Chromium (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: install quickjs and Playwright Chromium
+        run: |
+          python3 -m pip install quickjs playwright
+          python3 -m playwright install --with-deps chromium
+
+      - name: demo page in a real browser (console errors 0, UI interactions)
+        run: python3 demo/check_demo_playwright.py
+
+      - name: demo JS self-check
+        run: python3 demo/check_demo_js.py

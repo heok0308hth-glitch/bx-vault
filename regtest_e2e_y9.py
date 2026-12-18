@@ -378,6 +378,7 @@ def main():
     print(f"\n=== regtest Y9: {passed}/{len(OUT['tests'])} ===")
     with open(os.path.join(HERE, "docs", "regtest-y9-results.json"), "w") as f:
         json.dump(OUT, f, indent=1, ensure_ascii=False)
+    raise SystemExit(0 if passed == len(OUT["tests"]) else 1)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-18 22:35:22",
+ "generated_at": "2026-12-18 23:38:08",
  "kit": "signet_e2e.py + test_signet_dryrun.py, run by run_signet.sh",
  "flow": {
   "deposit_anchor_sat": 240,
@@ -57,7 +57,7 @@
   }
  },
  "public_network": {
-  "public_tip": 335738,
+  "public_tip": 335747,
   "public_min_fee_sat_vb": 1,
   "faucet_pages": {
    "https://mempool.space/signet/faucet": [],

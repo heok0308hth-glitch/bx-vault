@@ -1,0 +1,47 @@
+  ok   page title                                               BX-Vault — 누가 이 노트를 옮길 수 있고, 언제
+  ok   headless Chromium: console errors 0                      []
+  ok   headless Chromium: page errors 0                         []
+  ok   headless Chromium: failed requests 0                     []
+  ok   self-test: 31/31 passed                                  []
+  ok   self-test badge shows 31/31                              자체 검증 31/31 · Python 원형과 바이트 일치
+  ok   timetable renders (#out, 3 bars, timeline, events)       결론 · C1이 37블록에 확정됩니다. 도둑의 R2보다 35블록 여유가 있습니다.
+  ok   eight signed transactions in the table                   8 rows
+  ok   ladder table: 6 rows, 0x81, 152..69,014 sat              6 rows, 0x81 x6
+  ok   f* correction visible: 4,754/1.722 and 6,051/2.192       f* 정정 · 20 sat/vB 도둑 2,760 sat 기준: 타워 변경 238 vB/949 WU → 4,754 sat (f*
+  ok   footer counts equal docs results                         검증 수치 — 오프라인 130/130 · BIP 벡터 66/66 · conformance 7/7 · Core 32.1 regtest 96/9
+  ok   scene radio changes the verdict                          결론 · 72블록마다 갱신하는 동안 hot 리프는 한 번도 열리지 않습니다. 콜드 키는 2
+  ok   spacing 144 refuses with a message                       거부 · 간격 144블록으로는 체인을 서명하지 않습니다. 다음 갱신이 hot 리프가 열리는
+  ok   slider at 10: hot leaf locked                            블록
+10 · 예치 +10
+자금
+예치 노트
+hot 리프
+잠김, 134블록 남음
+타워
+조용함
+  ok   slider at 36: tower alarm                                블록
+36 · 예치 +36
+자금
+R1 출력
+hot 리프
+잠김, 144블록 남음
+타워
+알람 — 취소를 방송해야
+  ok   slider at 38: cancel landed in cold                      블록
+38 · 예치 +38
+자금
+콜드 지갑
+hot 리프
+—
+타워
+C 확정, 자금은 콜드로
+  ok   0.5 BTC re-prices the note                               노트 50,000,000 sat · 플로트 500,000 sat (1.00%, 상한 1.00%) · 예치 수
+  ok   ladder table re-prices cold returns for 0.5 BTC          1	152	137 · 546	0x81	138	49,999,848 (0.000%)	예 — 최소 152 sat
+
+  ok   bx1 starts as valid                                      서명 통과 — 금액·목적지·수수료가 64바이트 서명에 묶여 있습니다.
+  ok   bx1: amount +1 sat fails                                 실패 — 금액 1 sat을 바꾸자 서명이 맞지 않는다. 바이트가 바뀌면 서명도 바뀌어야 한
+  ok   bx1: flipped bit fails                                   실패 — 서명 1비트를 뒤집으면 검증이 거절한다.
+  ok   bx1: reset restores valid                                서명 통과 — 금액·목적지·수수료가 64바이트 서명에 묶여 있습니다.
+  ok   mobile 390px: no horizontal overflow                     overflow=0px
+
+0 failed

@@ -1,0 +1,24 @@
+{
+ "core": "/Satoshi:32.1.0/",
+ "tests": [
+  {
+   "name": "F2 capture of the fixed (0x81) 100 sat/vB rung is refused by Core 32.1",
+   "ok": true,
+   "detail": {
+    "hash_type": "0x81",
+    "allowed": false,
+    "reject": "mempool-script-verify-flag-failed (Invalid Schnorr signature)"
+   }
+  },
+  {
+   "name": "F1 the fixed 0x81 rung itself is accepted and mined as signed",
+   "ok": true,
+   "detail": {
+    "fee_sat": 13814,
+    "vsize": 137,
+    "confirmations": 1,
+    "cold_output": 986186
+   }
+  }
+ ]
+}

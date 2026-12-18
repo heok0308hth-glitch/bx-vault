@@ -28,12 +28,12 @@
   {
    "name": "Z3a three pre-signed SIGHASH_ALL|ANYONECANPAY cancels at 2/10/50 sat/vB: each is accepted and the higher one replaces the previous by BIP-125",
    "ok": true,
-   "detail": "tier 2.0 sat/vB fee 274 sat/137 vB allowed=True in mem=True; tier 10.0 sat/vB fee 1370 sat/137 vB allowed=True in mem=True; tier 50.0 sat/vB fee 6850 sat/137 vB allowed=True in mem=True; same note outpoint=True"
+   "detail": "tier 2.0 sat/vB fee 290 sat/137 vB allowed=True in mem=True; tier 10.0 sat/vB fee 1394 sat/137 vB allowed=True in mem=True; tier 50.0 sat/vB fee 6914 sat/137 vB allowed=True in mem=True; same note outpoint=True"
   },
   {
    "name": "Z3b the top rung (50 sat/vB) confirms and returns note_value - its embedded fee to cold",
    "ok": true,
-   "detail": "txid 0cb9f9f74a66a29e..., conf=1, output0=993,150 sat (note 1,000,000 - fee 6850 sat = 50.0 sat/vB), cold spk matches=True"
+   "detail": "txid 29a07375f9a03d5f..., conf=1, output0=993,086 sat (note 1,000,000 - fee 6914 sat = 50.5 sat/vB), cold spk matches=True"
   },
   {
    "name": "K1a 3-of-3 delayed spend verifies offline (188 vB) and is refused before the delay (non-BIP68-final)",
@@ -94,21 +94,21 @@
    "tiers": [
     {
      "fee_rate": 2.0,
-     "fee_sats": 274,
+     "fee_sats": 290,
      "vsize": 137,
-     "txid": "54e9a8a6566a48b6f83500c3d124d9603708a960d9703b911cfa0bcebc07b457"
+     "txid": "48d4252c63dad26ff19125cdc117084059d0627f0b83b6c834847de84a02e2b4"
     },
     {
      "fee_rate": 10.0,
-     "fee_sats": 1370,
+     "fee_sats": 1394,
      "vsize": 137,
-     "txid": "2acbd1ca79c25653c72bd15565f7c4b170b1a492a9b0e6cb94862679fa61e624"
+     "txid": "167a72b8ac5d05bb57e57fa41bf6fd2dc4132289be277b4ded6be72a21ff6b8b"
     },
     {
      "fee_rate": 50.0,
-     "fee_sats": 6850,
+     "fee_sats": 6914,
      "vsize": 137,
-     "txid": "0cb9f9f74a66a29e77fdd53c4f237531a82f0c32e812bd901fd3d87e3ca6113d"
+     "txid": "29a07375f9a03d5fac0b33c7c8aa3dfe27d23147527ab64b224d71f49fa95563"
     }
    ],
    "all_replaced_in_order": true

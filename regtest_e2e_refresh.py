@@ -363,6 +363,7 @@ def main():
           f"{COLD_SIGNS['count'] - signs_at_deposit} at the two later deposits, 0 at refresh")
     with open(os.path.join(HERE, "docs", "regtest-refresh-results.json"), "w") as f:
         json.dump(OUT, f, indent=1, ensure_ascii=False)
+    raise SystemExit(0 if passed == len(OUT["tests"]) else 1)
 
 
 if __name__ == "__main__":

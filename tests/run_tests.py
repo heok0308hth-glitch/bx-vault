@@ -21,6 +21,8 @@ import test_vault       # noqa: E402
 import test_conformance  # noqa: E402
 import test_refresh      # noqa: E402
 import test_psbt         # noqa: E402
+import test_ci_contract  # noqa: E402
+import test_hygiene      # noqa: E402
 
 
 def run_script(name: str, args: list[str] | None = None) -> tuple[int, str]:
@@ -38,7 +40,8 @@ def main() -> int:
     total_passed = total_failed = 0
     failures = []
 
-    for module in (test_codec, test_vault, test_refresh, test_psbt):
+    for module in (test_codec, test_vault, test_refresh, test_psbt,
+                   test_ci_contract, test_hygiene):
         print("=" * 78)
         print(module.__name__.replace("test_", "tests/test_") + ".py")
         print("=" * 78)

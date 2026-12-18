@@ -23,6 +23,36 @@ PAGE = os.path.join(HERE, "bx_vault_demo.html")
 BLOCK = re.compile(r'(<script id="bx-expect">)(.*?)(</script>)', re.S)
 
 
+def _counts() -> dict:
+    """Verification counts for the page footer, read from the result files the
+    suites wrote (make_summary.py -> docs/regtest-fixed3-results.json and
+    docs/signet-check-results.json). check_demo_js.py compares them again."""
+    import re
+    fixed_path = os.path.join(ROOT, "docs", "regtest-fixed3-results.json")
+    signet_path = os.path.join(ROOT, "docs", "signet-check-results.json")
+    if not (os.path.exists(fixed_path) and os.path.exists(signet_path)):
+        return {"offline": "?", "vectors": "?", "conformance": "?",
+                "regtest": "?", "fixcheck": "?", "signet": "?"}
+    fixed = json.load(open(fixed_path, encoding="utf-8"))
+    signet = json.load(open(signet_path, encoding="utf-8"))
+    offline_tail = "\n".join(fixed["offline"]["run_tests"].get("tail") or [])
+    m = re.search(r"(\d+) checks passed, (\d+) failed", offline_tail)
+    offline = "%s/%d" % (m.group(1), int(m.group(1)) + int(m.group(2))) if m else "?"
+    runs = fixed["regtest_runs"]
+    fix = runs.get("exp_v62_fixcheck.py", {"passed": 0, "total": 0})
+    node_p = sum(v["passed"] for k, v in runs.items() if k != "exp_v62_fixcheck.py")
+    node_t = sum(v["total"] for k, v in runs.items() if k != "exp_v62_fixcheck.py")
+    t = signet["tiers"]
+    signet_txt = " · ".join(
+        "%d/%d" % (t[k]["passed"], t[k]["total"])
+        for k in ("node_signet_mode", "node_strict_policy", "dryrun_offline", "dryrun_strict_policy")
+        if k in t)
+    return {"offline": offline, "vectors": "66/66", "conformance": "7/7",
+            "regtest": "%d/%d" % (node_p, node_t),
+            "fixcheck": "%d/%d" % (fix["passed"], fix["total"]),
+            "signet": signet_txt}
+
+
 def expectations() -> dict:
     """Every number the page shows, computed by the Python prototype."""
     import btclib_min as B
@@ -52,7 +82,19 @@ def expectations() -> dict:
     p = S.make_payload(confirm_height=height, pos_in_block=1337, vout=0, recipient=rec_tag,
                        amount_sat=50_000, fee_rate=10)
     blob = S.sign(p, d, seckey)
+    ladder_rates = [1, 5, 15, 50, 150, 500]
+    ladder = V.build_tiered_cancels(dep, fee_rates=ladder_rates)
+    ladder_rungs = ",".join(
+        "%d:%d:%d" % (t["tx"].inputs[0].witness[0][-1], t["vsize"], t["weight"])
+        for t in ladder)
+    tower_min = V.min_replacement_fee(2760, V.THIEF_HOT_WEIGHT, 949, 238)
+    pkg_min = V.min_replacement_fee(2760, V.THIEF_HOT_WEIGHT, 1208, 303)
     return {
+        "ladder_rates": ladder_rates,
+        "ladder_fees": [t["fee_sats"] for t in ladder],
+        "ladder_rungs": ladder_rungs,
+        "fstar_correction": "%d/%.3f/%d/%.3f" % (tower_min, tower_min / 2760, pkg_min, pkg_min / 2760),
+        "counts": _counts(),
         "sha256_abc": B.sha256(b"abc").hex(),
         "bip340_msg": "00" * 32, "bip340_sk": "00" * 31 + "03", "bip340_aux": "00" * 32,
         "bip340_sig": B.schnorr_sign(bytes(32), (3).to_bytes(32, "big"), bytes(32)).hex(),

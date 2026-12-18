@@ -3,6 +3,7 @@ F1 the 100 sat/vB ladder rung is now 0x81 and is accepted and mined as signed
 F2 the same capture as E3 (holder adds an input + change output) is refused:
    the cold signature no longer covers the rewritten transaction."""
 import json
+import os
 import btclib_min as B
 import vault_proto as V
 from regtest_e2e import rpc, testaccept
@@ -46,7 +47,9 @@ def main():
          "cold_output": top["tx"].outputs[0].value})
     ok = all(t["ok"] for t in OUT["tests"])
     print(f"\n{sum(t['ok'] for t in OUT['tests'])}/{len(OUT['tests'])} fix checks")
-    json.dump(OUT, open("exp_v62_fixcheck.json", "w"), indent=1)
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "docs", "exp_v62_fixcheck.json"), "w") as f:
+        json.dump(OUT, f, indent=1)
     raise SystemExit(0 if ok else 1)
 
 if __name__ == "__main__":

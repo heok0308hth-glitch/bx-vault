@@ -12,8 +12,13 @@
 # with negative outputs (bad-txns-vout-negative). FRESH=0 restores the old
 # single-node batch. The exit status is the number of scripts that failed.
 set -e
+if [ "$#" -eq 0 ]; then
+  echo "usage: sh run_regtest.sh <script.py> [script.py ...]" >&2
+  exit 2
+fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 BIN="$HERE/core/bitcoin-32.1/bin"
+[ -x "$BIN/bitcoind" ] || { echo "bitcoind not found at $BIN/bitcoind" >&2; exit 1; }
 DATA="${DATADIR:-$HERE/core/data}"
 CONF="$HERE/core/bitcoin.conf"
 FRESH="${FRESH:-1}"
@@ -51,6 +56,8 @@ for script in "$@"; do
     psbt_node_check)     out=psbt-node ;;
     regtest_e2e_hardening) out=regtest-hardening ;;
     regtest_e2e_zeroburn) out=regtest-zeroburn ;;
+    regtest_e2e_ladder) out=regtest-ladder ;;
+    exp_v62_fixcheck)    out=exp_v62_fixcheck ;;
     *)                   out="$name" ;;
   esac
   echo "################ $script"

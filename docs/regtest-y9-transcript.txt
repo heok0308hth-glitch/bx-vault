@@ -25,6 +25,6 @@ Bitcoin Core /Satoshi:32.1.0/ / Y9: 0-sat anchor, refresh margin, min spacing
   OK Y9e spacing = the refresh interval makes the burn longer than the horizon it covers
       spacing 72: R2 package refused at R1+70 (non-BIP68-final; bad-txns-inputs-missingorspent), accepted at R1+71 (minable R1+72): success | 730 stages x 72 = 52,560 blocks of horizon; a burn without spacing is 873 blocks (6.06 days), with spacing 52,632 (365.5 days) > horizon
   OK Y9f the spacing holds at consensus level, not just in the mempool
-      deposit at 1121; a hand-built block with R1 at tip 1122 -> REJECTED bad-txns-nonfinal, contains a non-BIP68-final transaction feb8760c8f9b07701563a17209a80a988439ae78eb82200b6290 | at tip 1156 the same raw transaction is mined (block 722be057b4b064e0..., conf=1, note=1,000,000 sat)
+      deposit at 1121; a hand-built block with R1 at tip 1122 -> REJECTED bad-txns-nonfinal, contains a non-BIP68-final transaction feb8760c8f9b07701563a17209a80a988439ae78eb82200b6290 | at tip 1156 the same raw transaction is mined (block 7a85bd623644770a..., conf=1, note=1,000,000 sat)
 
 === regtest Y9: 8/8 ===

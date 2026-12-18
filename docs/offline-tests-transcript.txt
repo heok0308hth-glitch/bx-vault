@@ -56,7 +56,11 @@ tests/test_vault.py
   ok    test_self_rescue_cancel_is_a_no_tower_cpfp_package
   ok    test_kofk_hot_leaf_and_keypath_cancel_drop_f_star
   ok    test_fee_embedding_rung_cannot_be_captured_by_its_holder
-22 passed, 0 failed
+  ok    test_ladder_brackets_and_min_replacement_fee_rule
+  ok    test_ladder_dust_boundary_and_unrelayable_rung
+  ok    test_min_increment_between_rungs_and_tower_change_cost
+  ok    test_ladder_insurance_scenario_rows
+26 passed, 0 failed
 
 ==============================================================================
 tests/test_refresh.py
@@ -130,6 +134,31 @@ tests/test_psbt.py
 30 passed, 0 failed
 
 ==============================================================================
+tests/test_ci_contract.py
+==============================================================================
+  ok    ci.yml runs vectors and the full offline suite
+  ok    ci.yml installs quickjs and runs demo/check_demo_js.py
+  ok    ci.yml installs Playwright Chromium and runs demo/check_demo_playwright.py
+  ok    ci.yml runs the offline Signet dry run (test_signet_dryrun.py)
+  ok    regtest.yml runs the scripts through run_regtest.sh, not a hand-started node
+  ok    regtest.yml names all 9 regtest scripts
+  ok    regtest.yml pins FRESH=1 so each script gets a fresh node
+  ok    regtest.yml checks that run_regtest.sh returns non-zero for a failing script
+  ok    run_regtest.sh defaults FRESH to 1
+  ok    run_regtest.sh keeps a real exit status (no tee pipe, exits with failed count)
+  ok    run_regtest.sh maps the ladder and fixcheck transcripts
+  ok    run_regtest.sh copies core/bitcoin.conf.example when bitcoin.conf is missing
+  ok    every regtest script exits non-zero when a check fails
+13 passed, 0 failed
+
+==============================================================================
+tests/test_hygiene.py
+==============================================================================
+  ok    no personal identifiers or AI-tool traces in repository text (83 files scanned)
+  ok    no private keys or seed phrases in text (WIF/12-word heuristics)
+2 passed, 0 failed
+
+==============================================================================
 official BIP vectors
 ==============================================================================
   === TOTAL 66/66 checks passed ===
@@ -147,5 +176,5 @@ scenario runners
   smscodec.py      ok  ============================================================
 
 ==============================================================================
-111 checks passed, 0 failed
+130 checks passed, 0 failed
 ==============================================================================

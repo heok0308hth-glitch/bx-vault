@@ -99,9 +99,10 @@ is a package by construction (a 0-fee parent with an ephemeral-dust anchor), so 
 tower on public signet needs an RPC connection, not an HTTP endpoint. The deposit
 and the cancels are single transactions and go through fine.
 
-## Public signet evidence, as of 2026-12-17
+## Public signet evidence, as of 2026-12-18
 
-* chain tip `335504`, recommended feerate `1 sat/vB` from `mempool.space/signet`.
+* chain tip `335747`, recommended feerate `1 sat/vB` from `mempool.space/signet`
+  (docs/signet-results*.json; the offline tier is 14/14, 11 kit checks + 3 public reads).
 * the note address `tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk`
   resolves on the public index with 0 funded (no faucet press, so far).
 * the deposit and the cancel were POSTed to `/tx` and came back

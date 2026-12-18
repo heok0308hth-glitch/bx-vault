@@ -60,7 +60,7 @@
   {
    "name": "P1 the public signet index answers with a chain height and feerates",
    "ok": true,
-   "detail": "tip=335583 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}"
+   "detail": "tip=335747 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}"
   },
   {
    "name": "P2 the public index resolves the deposit address",
@@ -84,7 +84,7 @@
   "delayed_hot": 138
  },
  "network": {
-  "public_tip": 335583,
+  "public_tip": 335747,
   "public_fees": {
    "fastestFee": 1,
    "halfHourFee": 1,
@@ -133,9 +133,9 @@
   "note_address": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk",
   "note_scriptpubkey": "51203941d67f2e3a5516e9712aada0a0da971601ae0cab24a7ea449fe4f3b38f2f30",
   "deposit_txid": "0a3f29f1387358e85b1427d1ec5d0c4fc7c64b0847384d230e9763cc4e3adcc5",
-  "cancel_txid": "7d56724bd9cf8654f058ac4432e4f4fa0a9afe724287aad7446ec2750044efc8",
+  "cancel_txid": "39e1da3b11a647f3a20688ead679958cefa181c29e8af62af2643dfeeb07c553",
   "r1_txid": "c2135eb5b4cd6ae6e354afadce49c35e50750203ddf6c5b683f368cb75319266",
-  "c1_txid": "f1c0243fc73bbb20b572ec85dbdcc6c4d5e0fec5fc16317d2f864cc4dc526f13",
+  "c1_txid": "9f7d93467ba1d85e7793c1036462fe0ca34a57ed112795e4a30e2b115bf1e94c",
   "child_txid": "93733940432482f5a7b68e8cec1cd56a4922c6a4f3888a4db4201d34fea726b4",
   "keys": {
    "cold": "da447b4ccafbc475790e12feff53d68a3005618b97082ddcab82873e97382afd",

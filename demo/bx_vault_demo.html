@@ -188,6 +188,22 @@
   </div>
   <div id="bx-verdict" class="verdict ok"></div>
 </section>
+
+<section>
+  <h2>④ 수수료 사다리 (0x81) · f* 정정 <em>예치 때 미리 서명하는 137 vB 취소 6단</em></h2>
+  <p class="lead">같은 수수료율의 도둑 거래(138 vB, 551 WU)를 실제로 교체하려면 Core 32.1은 도둑 수수료에 더해 <b>incrementalrelayfee 0.1 sat/vB × 137 vB = 14 sat</b>을 요구한다. 그래서 각 단은 도둑 수수료 + 14 sat으로 서명한다. 0x81(ALL|ANYONECANPAY)이라 수수료를 가로채는 입력 추가는 막히고 수수료 입력만 더할 수 있다. 만기 전(tip ≤ hc+142)에는 도둑 거래가 non-BIP68-final이라 이 사다리 없이도 가장 낮은 단이 경쟁 없이 채굴된다.</p>
+  <table>
+    <thead><tr>
+      <th class="num">구간 (sat/vB)</th><th class="num">사다리 단 (sat)</th><th class="num">vB · WU</th>
+      <th>서명</th><th class="num">같은 율 도둑 (sat)</th><th class="num">콜드 반환 (sat, 노트 대비)</th>
+      <th>같은 율 도둑 교체</th>
+    </tr></thead>
+    <tbody id="ladder-body"></tbody>
+  </table>
+  <div id="fstar-note" class="note"></div>
+  <div id="fstar-body" class="verdict ok"></div>
+</section>
+<div id="verified-counts" class="note"></div>
 </main>
 <script id="bx-core">
 /* ===========================================================================
@@ -735,6 +751,43 @@ var BX = (function () {
     return { tx: tx, fee: feeSats, prevouts: prev, sig: sig, hashType: ht, dest: dest };
   }
 
+  /* ---- the 0x81 fee ladder and the f* correction ------------------------ */
+  var INCREMENTAL_RELAY_FEE = 0.1, THIEF_HOT_VSIZE = 138, THIEF_HOT_WEIGHT = 551,
+      RUNG_VSIZE = 137, RUNG_WEIGHT = 546;
+  function minReplacementFee(oldFee, oldWU, newWU, newVsize) {
+    var diagram = Math.max(1, Math.ceil(oldFee * newWU / oldWU));
+    var bump = oldFee + Math.max(1, Math.ceil(INCREMENTAL_RELAY_FEE * newVsize));
+    return Math.max(diagram, bump);
+  }
+  function ladderFee(rate, vsize) {
+    vsize = vsize || RUNG_VSIZE;
+    var nominal = Math.max(1, Math.ceil(rate * vsize));
+    var thiefFee = Math.max(1, Math.ceil(rate * THIEF_HOT_VSIZE));
+    return Math.max(nominal, minReplacementFee(thiefFee, THIEF_HOT_WEIGHT, RUNG_WEIGHT, vsize));
+  }
+  function buildTieredLadder(dep, rates) {
+    rates = rates || [1, 5, 15, 50, 150, 500];
+    return rates.map(function (rate) {
+      var fee = ladderFee(rate), c = buildCancel(dep, fee);
+      var thiefFee = Math.max(1, Math.ceil(rate * THIEF_HOT_VSIZE));
+      return { rate: rate, fee: fee, vsize: c.tx.vsize(), weight: c.tx.weight(),
+               hashType: c.tx.ins[0].witness[0][64], tx: c.tx, prevouts: c.prevouts,
+               thiefFee: thiefFee,
+               minReplace: minReplacementFee(thiefFee, THIEF_HOT_WEIGHT, RUNG_WEIGHT, RUNG_VSIZE) };
+    });
+  }
+  function fStarCorrection() {
+    var thiefFee = 2760, thiefWU = 551, towerWU = 949, towerVsize = 238, pkgWU = 1208, pkgVsize = 303;
+    var towerMin = Math.max(Math.ceil(thiefFee * towerWU / thiefWU),
+                            thiefFee + Math.ceil(INCREMENTAL_RELAY_FEE * towerVsize));
+    var pkgMin = Math.max(Math.ceil(thiefFee * pkgWU / thiefWU),
+                          thiefFee + Math.ceil(INCREMENTAL_RELAY_FEE * pkgVsize));
+    return { thief_fee: thiefFee, tower_vsize: towerVsize, tower_wu: towerWU,
+             tower_min_fee: towerMin, tower_f_star: towerMin / thiefFee,
+             package_vsize: pkgVsize, package_wu: pkgWU,
+             package_min_fee: pkgMin, package_f_star: pkgMin / thiefFee };
+  }
+
   /* ---- a voucher spend (hot key, no delay) ----------------------------- */
   function buildVoucherSpend(dep, vout, value, feeSats) {
     feeSats = feeSats === undefined ? 300 : feeSats;
@@ -1006,6 +1059,18 @@ var BX = (function () {
     check("bx1 v2 blob", X.hex(d.blob), expect.bx1_v2_blob);
     check("bx1 v2 text", d.text, expect.bx1_v2_text);
     check("expanded tx verifies", d.check(d.payload, d.sig), "true");
+    var lad = buildTieredLadder(dep, expect.ladder_rates);
+    check("ladder fees (6 brackets)", lad.map(function (t) { return t.fee; }).join(","),
+      expect.ladder_fees.join(","));
+    check("ladder rungs are 0x81 / 137 vB / 546 WU",
+      lad.map(function (t) {
+        return t.tx.ins[0].witness[0][64] + ":" + t.tx.vsize() + ":" + t.tx.weight();
+      }).join(","), expect.ladder_rungs);
+    var fs = fStarCorrection();
+    check("f* correction (tower / package)",
+      fs.tower_min_fee + "/" + fs.tower_f_star.toFixed(3) + "/" +
+      fs.package_min_fee + "/" + fs.package_f_star.toFixed(3),
+      expect.fstar_correction);
     return { passed: pass, total: cases.length, cases: cases };
   }
 
@@ -1026,6 +1091,15 @@ var BX = (function () {
   X.buildVoucherSpend = buildVoucherSpend;
   X.buildChain = buildChain;
   X.stageCancel = stageCancel;
+  X.buildTieredLadder = buildTieredLadder;
+  X.ladderFee = ladderFee;
+  X.minReplacementFee = minReplacementFee;
+  X.fStarCorrection = fStarCorrection;
+  X.INCREMENTAL_RELAY_FEE = INCREMENTAL_RELAY_FEE;
+  X.THIEF_HOT_VSIZE = THIEF_HOT_VSIZE;
+  X.THIEF_HOT_WEIGHT = THIEF_HOT_WEIGHT;
+  X.RUNG_VSIZE = RUNG_VSIZE;
+  X.RUNG_WEIGHT = RUNG_WEIGHT;
   X.bx1Demo = bx1Demo;
   X.DEP_ANCHOR = DEP_ANCHOR;
   X.SPACING_DEFAULT = SPACING_DEFAULT;
@@ -1193,6 +1267,32 @@ if (typeof module !== "undefined") module.exports = BXM;
 </script>
 <script id="bx-expect">
 var EXPECT = {
+ "ladder_rates": [
+  1,
+  5,
+  15,
+  50,
+  150,
+  500
+ ],
+ "ladder_fees": [
+  152,
+  704,
+  2084,
+  6914,
+  20714,
+  69014
+ ],
+ "ladder_rungs": "129:137:546,129:137:546,129:137:546,129:137:546,129:137:546,129:137:546",
+ "fstar_correction": "4754/1.722/6051/2.192",
+ "counts": {
+  "offline": "130/130",
+  "vectors": "66/66",
+  "conformance": "7/7",
+  "regtest": "96/96",
+  "fixcheck": "2/2",
+  "signet": "25/25 · 36/36 · 28/28 · 39/39"
+ },
  "sha256_abc": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
  "bip340_msg": "0000000000000000000000000000000000000000000000000000000000000000",
  "bip340_sk": "0000000000000000000000000000000000000000000000000000000000000003",
@@ -1372,6 +1472,43 @@ var EXPECT = {
     if (CHAIN_ERR) sum += " · 간격 " + state.sp + "로는 체인을 만들지 않는다: " + CHAIN_ERR;
     else sum += " · 갱신 단계당 앵커 0 sat, 패키지 안에서만 ephemeral dust";
     el("amt-sum").textContent = sum;
+    renderLadder();
+  }
+
+  /* ---- ④ the 0x81 fee ladder and the corrected f* ----------------------- */
+  function renderLadder() {
+    var tiers = BX.buildTieredLadder(DEP, EXPECT.ladder_rates);
+    var rows = "";
+    tiers.forEach(function (t) {
+      rows += '<tr><td class="num">' + t.rate + '</td><td class="num">' + fmt(t.fee) +
+        '</td><td class="num">' + t.vsize + " · " + t.weight +
+        '</td><td class="mono">0x' + t.tx.ins[0].witness[0][64].toString(16) +
+        '</td><td class="num">' + fmt(t.thiefFee) + '</td><td class="num">' +
+        fmt(DEP.noteValue - t.fee) + " (" + (100 * t.fee / DEP.noteValue).toFixed(3) + "%)" +
+        '</td><td>' + (t.fee >= t.minReplace ? "예 — 최소 " + fmt(t.minReplace) + " sat" : "아니오") +
+        "</td></tr>";
+    });
+    el("ladder-body").innerHTML = rows;
+    var fs = BX.fStarCorrection();
+    el("fstar-note").textContent =
+      "각 단은 ceil(rate × 138) + 14 sat — 같은 율 도둑(138 vB, 551 WU)을 이기려면 Core 32.1의 " +
+      "incrementalrelayfee 0.1 sat/vB × 137 vB = 14 sat이 더 필요하다. 0x81이라 수수료를 되가져갈 수 없다.";
+    el("fstar-body").innerHTML =
+      "<b>f* 정정</b> · 20 sat/vB 도둑 " + fmt(fs.thief_fee) + " sat 기준: 타워 변경 " +
+      fs.tower_vsize + " vB/" + fmt(fs.tower_wu) + " WU → " + fmt(fs.tower_min_fee) +
+      " sat (f* " + fs.tower_f_star.toFixed(3) + "), 1P1C 패키지 " + fs.package_vsize +
+      " vB/" + fmt(fs.package_wu) + " WU → " + fmt(fs.package_min_fee) +
+      " sat (f* " + fs.package_f_star.toFixed(3) + "). " +
+      "vsize 비율만 보면 1.725 · 2.196이지만 Core 32.1은 WU feerate 다이어그램과 추가 수수료로 판정한다.";
+  }
+
+  function renderCounts(r) {
+    var c = EXPECT.counts;
+    el("verified-counts").textContent =
+      "검증 수치 — 오프라인 " + c.offline + " · BIP 벡터 " + c.vectors +
+      " · conformance " + c.conformance + " · Core 32.1 regtest " + c.regtest +
+      " + fixcheck " + c.fixcheck + " · signet " + c.signet +
+      " · 자체 검증 " + r.passed + "/" + r.total;
   }
 
   /* ---- ③ bx1 ----------------------------------------------------------- */
@@ -1398,6 +1535,7 @@ var EXPECT = {
                   : " · Python 원형과 바이트 일치");
     window.__bxCheck = { passed: r.passed, total: r.total,
                          failed: bad.map(function (c) { return c.name; }) };
+    renderCounts(r);
   }
 
   /* ---- wiring ---------------------------------------------------------- */

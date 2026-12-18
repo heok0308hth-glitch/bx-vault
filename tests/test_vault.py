@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import math
 import os
 import sys
 
@@ -407,12 +408,125 @@ def test_tiered_cancels_are_a_pre_signed_fee_ladder():
         assert len(tx.inputs) == 1 and len(tx.outputs) == 1
         assert t["fee_sats"] >= t["fee_rate"] * t["vsize"]
         assert t["fee_sats"] == tx._prevouts[0].value - tx.outputs[0].value
+        # Core 32.1: the rung must also beat a 138-vB thief at the same nominal
+        # rate, which costs +14 sat on top of the thief's fee (incrementalrelayfee
+        # 0.1 sat/vB * 137 vB). Every rung carries that buffer.
+        assert t["fee_sats"] == V.ladder_rung_fee(t["fee_rate"])
+        assert t["replaces_same_rate_thief"] is True
+        assert t["weight"] == 546 and t["vsize"] == 137
     fees = [t["fee_sats"] for t in tiers]
+    assert fees == [152, 704, 2774, 13814]
     assert fees == sorted(fees) and len(set(fees)) == 4
-    assert fees[0] >= 137 and fees[-1] >= 100 * 137
     assert len({(t["tx"].inputs[0].prev_txid, t["tx"].inputs[0].prev_vout) for t in tiers}) == 1
     for a, b in zip(tiers, tiers[1:]):
         assert b["fee_sats"] > a["fee_sats"] and b["vsize"] == a["vsize"]
+    # without the buffer, a rung at the same nominal rate would lose to the thief
+    for t in tiers:
+        old_style = int(math.ceil(t["fee_rate"] * 137))
+        assert old_style < t["min_replace_same_rate_thief"]
+        assert t["fee_sats"] == t["min_replace_same_rate_thief"]
+
+
+def test_ladder_brackets_and_min_replacement_fee_rule():
+    """Measured on Core 32.1: min replacement = max(WU-diagram bound, old fee +
+    ceil(0.1 sat/vB * new vsize)). For 137-vB rungs the +14-sat bump dominates
+    against a 138-vB thief, so each bracket rung is thief_fee + 14 sat."""
+    rates = (1, 5, 15, 50, 150, 500)
+    dep = V.build_deposit(note_value=1_000_000)
+    tiers = V.build_tiered_cancels(dep, fee_rates=rates)
+    assert [t["fee_sats"] for t in tiers] == [152, 704, 2084, 6914, 20714, 69014]
+    for r, t in zip(rates, tiers):
+        thief_fee = int(math.ceil(r * 138))
+        assert t["thief_same_rate_fee_sats"] == thief_fee
+        assert t["min_replace_same_rate_thief"] == thief_fee + 14
+        assert t["fee_sats"] == t["min_replace_same_rate_thief"]
+        # the WU diagram alone would need only ceil(thief * 546/551) <= thief_fee
+        assert math.ceil(thief_fee * 546 / 551) <= thief_fee
+        assert t["replaces_same_rate_thief"] is True
+    # the review's 20 sat/vB case (2,760 sat thief) and the f* correction
+    assert V.min_replacement_fee(2760, 551, 546, 137) == 2774
+    assert V.min_replacement_fee(2760, 551, 949, 238) == 4754
+    assert V.min_replacement_fee(2760, 551, 1208, 303) == 6051
+    assert abs(4754 / 2760 - 1.7225) < 0.001 and abs(6051 / 2760 - 2.1924) < 0.001
+    # ceiling: a thief just above the top bracket (500.01 sat/vB) outruns the ladder
+    above = int(math.ceil(500.01 * 138))
+    assert V.min_replacement_fee(above, 551, 546, 137) > tiers[-1]["fee_sats"]
+
+
+def test_ladder_dust_boundary_and_unrelayable_rung():
+    """Core 32.1: a 330-sat P2TR output relays, 329 is dust; the builder refuses
+    a fee-paying cancel/tier whose cold return would be dust."""
+    small = V.build_deposit(note_value=1330)
+    ok = V.build_single_cancel(small, base_fee_sats=1000)
+    assert ok.outputs[0].value == 330 and B.verify_p2tr(ok, 0, ok._prevouts)
+    try:
+        V.build_single_cancel(small, base_fee_sats=1001)
+    except ValueError as exc:
+        assert "dust" in str(exc)
+    else:
+        raise AssertionError("a 329-sat cold output was built")
+    try:
+        V.build_tiered_cancels(small, fee_rates=[9])   # 9*138+14 = 1256 -> 74 sat left
+    except ValueError as exc:
+        assert "dust" in str(exc)
+    else:
+        raise AssertionError("a dust-output ladder rung was built")
+    # a zero-fee cancel of a tiny note is not refused by the dust guard
+    tiny = V.build_deposit(note_value=300)
+    assert V.build_single_cancel(tiny, base_fee_sats=0).outputs[0].value == 300
+
+
+def test_min_increment_between_rungs_and_tower_change_cost():
+    """Boundary: same-shape rung bump is +14 sat (not +1, not +137); the 0x83
+    tower-change cancel is 238 vB (949 WU) and its change boundary is 330 sat."""
+    assert V.min_replacement_fee(152, 546, 546, 137) == 166       # +14, measured on Core
+    assert V.min_replacement_fee(959, 546, 546, 137) == 973      # probe: 973 accepted, 972 not
+    dep = V.build_deposit(note_value=1_000_000)
+    base = V.build_single_cancel(dep, base_fee_sats=0)
+    tower_sk = V.KEYS.fees[0]
+    tower_spk = B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(tower_sk), None)[0])
+    utxo = {"txid": B.sha256(b"tower-boundary"), "vout": 0, "value": 10_000, "spk": tower_spk}
+    tx, prevs = V.attach_tower_fee_with_change(base, utxo, 9_670, tower_spk, tower_sk)
+    assert tx.outputs[1].value == 330 and tx.vsize() == 238 and tx.weight() == 949
+    assert B.verify_p2tr(tx, 0, prevs) and B.verify_p2tr(tx, 1, prevs)
+    try:
+        V.attach_tower_fee_with_change(base, utxo, 9_671, tower_spk, tower_sk)
+    except ValueError as exc:
+        assert "dust" in str(exc)
+    else:
+        raise AssertionError("a 329-sat tower change was accepted")
+    # cost comparison at a 20 sat/vB thief (2,760 sat): rung 2774 < tower 4754 < package 6051
+    assert V.min_replacement_fee(2760, 551, 546, 137) == 2774
+    assert V.min_replacement_fee(2760, 551, 949, 238) == 4754
+    assert V.min_replacement_fee(2760, 551, 1208, 303) == 6051
+    assert 4754 - 2774 == 1980
+    # the 0x81 rung with a tower fee input appended is 195 vB / 777 WU (no change)
+    top = V.build_tiered_cancels(dep, fee_rates=[100])[0]
+    extra_in = B.TxIn(B.sha256(b"tower-fee-in"), 0, sequence=V.RBF_SEQUENCE)
+    prev_extra = B.TxOut(10_000, tower_spk)
+    armed = B.Tx(version=3, locktime=0,
+                 inputs=[i.clone() for i in top["tx"].inputs] + [extra_in],
+                 outputs=[top["tx"].outputs[0]])
+    ap = list(top["tx"]._prevouts) + [prev_extra]
+    armed.inputs[0].witness = list(top["tx"].inputs[0].witness)
+    armed.inputs[1].witness = [V.sign_keypath(armed, 1, ap, tower_sk, hash_type=B.SIGHASH_ALL)]
+    assert armed.vsize() == 195 and armed.weight() == 777
+    assert B.verify_p2tr(armed, 0, ap) and B.verify_p2tr(armed, 1, ap)
+
+
+def test_ladder_insurance_scenario_rows():
+    with quiet():
+        out = V.scenario_ladder_insurance()
+    rows = out["rows"]
+    assert [r["fee_rate"] for r in rows] == [1, 5, 15, 50, 150, 500]
+    assert [r["rung_fee_sats"] for r in rows] == [152, 704, 2084, 6914, 20714, 69014]
+    assert [r["pre_maturity_sweep_fee_sats"] for r in rows] == [137, 685, 2055, 6850, 20550, 68500]
+    assert [r["insurance_overhead_sats"] for r in rows] == [15, 19, 29, 64, 164, 514]
+    assert all(r["replaces_same_rate_thief"] for r in rows)
+    assert rows[-1]["overpay_factor_for_thief_just_above_this_bracket"] is None
+    assert out["at_20_sat_vb"] == {"thief_fee_sats": 2760, "tower_min_fee_sats": 4754,
+                                   "tower_f_star": 1.7225, "package_min_fee_sats": 6051,
+                                   "package_f_star": 2.1924}
 
 
 def test_self_rescue_cancel_is_a_no_tower_cpfp_package():
@@ -547,6 +661,10 @@ CASES = [
     test_self_rescue_cancel_is_a_no_tower_cpfp_package,
     test_kofk_hot_leaf_and_keypath_cancel_drop_f_star,
     test_fee_embedding_rung_cannot_be_captured_by_its_holder,
+    test_ladder_brackets_and_min_replacement_fee_rule,
+    test_ladder_dust_boundary_and_unrelayable_rung,
+    test_min_increment_between_rungs_and_tower_change_cost,
+    test_ladder_insurance_scenario_rows,
 ]
 
 

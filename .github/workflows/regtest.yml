@@ -1,7 +1,9 @@
 name: regtest
 
 # The transcript in docs/ is a recording of this run. It needs a real node, so
-# it is started by hand rather than on every push.
+# it is started by hand rather than on every push. run_regtest.sh starts one
+# fresh regtest node per script (FRESH=1), stops it before the next, and exits
+# with the number of scripts that failed.
 on:
   workflow_dispatch:
 
@@ -11,7 +13,9 @@ permissions:
 jobs:
   regtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
+    env:
+      FRESH: "1"
     steps:
       - uses: actions/checkout@v7
 
@@ -27,19 +31,44 @@ jobs:
           tar xzf core/core.tar.gz -C core
           core/bitcoin-32.1/bin/bitcoind --version | head -1
 
-      - name: start the node
+      - name: run_regtest.sh returns non-zero when a script fails
         run: |
-          mkdir -p core/data
-          core/bitcoin-32.1/bin/bitcoind -regtest -datadir="$PWD/core/data" \
-            -rpcuser=btc -rpcpassword=btc -fallbackfee=0.0002 -txindex=1 -daemon
-          core/bitcoin-32.1/bin/bitcoin-cli -regtest -datadir="$PWD/core/data" \
-            -rpcuser=btc -rpcpassword=btc -rpcwait getblockcount
+          printf 'import sys\nprint("intentional failure")\nsys.exit(3)\n' > _ci_fail_probe.py
+          set +e
+          sh run_regtest.sh _ci_fail_probe.py > "$RUNNER_TEMP/probe.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/probe.log"
+          rm -f _ci_fail_probe.py docs/_ci_fail_probe-transcript.txt
+          echo "run_regtest.sh exit code for one failing script: $rc"
+          test "$rc" -eq 1
 
-      - name: run regtest_e2e.py
-        run: python3 regtest_e2e.py
-
-      - name: stop the node
-        if: always()
+      - name: run every regtest script on a fresh node per script
         run: |
-          core/bitcoin-32.1/bin/bitcoin-cli -regtest -datadir="$PWD/core/data" \
-            -rpcuser=btc -rpcpassword=btc stop || true
+          sh run_regtest.sh \
+            regtest_e2e.py regtest_e2e_extra.py regtest_e2e_refresh.py \
+            regtest_e2e_y9.py psbt_node_check.py regtest_e2e_hardening.py \
+            regtest_e2e_zeroburn.py exp_v62_fixcheck.py regtest_e2e_ladder.py
+
+      - name: every recorded check in docs/ must be ok
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, sys
+          files = ["docs/regtest-results.json", "docs/regtest-extra-results.json",
+                   "docs/regtest-refresh-results.json", "docs/regtest-y9-results.json",
+                   "docs/psbt-node-results.json", "docs/regtest-hardening-results.json",
+                   "docs/regtest-zeroburn-results.json", "docs/exp_v62_fixcheck.json",
+                   "docs/regtest-ladder-results.json"]
+          total = passed = 0
+          bad = []
+          for f in files:
+              doc = json.load(open(f, encoding="utf-8"))
+              tests = doc.get("tests") or doc.get("checks") or []
+              total += len(tests)
+              passed += sum(1 for t in tests if t.get("ok"))
+              bad += [f + ": " + t["name"] for t in tests if not t.get("ok")]
+          print(f"recorded regtest checks: {passed}/{total}")
+          for b in bad[:20]:
+              print("FAILED", b)
+          sys.exit(1 if bad or passed != total else 0)
+          PY

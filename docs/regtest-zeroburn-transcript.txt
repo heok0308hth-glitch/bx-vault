@@ -12,9 +12,9 @@ Bitcoin Core /Satoshi:32.1.0/ / zero-burn cancels, self rescue, 3-of-3 key path
   OK Z2b the no-tower self-rescue package mines: full note back to cold, 9,600 sat change to the backup key
       cancel conf=1, child conf=1; child spends cancel:1 (the P2A anchor); output0=1,000,000 sat cold, child change=9,600 sat backup (backup UTXO 10,000 - 400 fee)
   OK Z3a three pre-signed SIGHASH_ALL|ANYONECANPAY cancels at 2/10/50 sat/vB: each is accepted and the higher one replaces the previous by BIP-125
-      tier 2.0 sat/vB fee 274 sat/137 vB allowed=True in mem=True; tier 10.0 sat/vB fee 1370 sat/137 vB allowed=True in mem=True; tier 50.0 sat/vB fee 6850 sat/137 vB allowed=True in mem=True; same note outpoint=True
+      tier 2.0 sat/vB fee 290 sat/137 vB allowed=True in mem=True; tier 10.0 sat/vB fee 1394 sat/137 vB allowed=True in mem=True; tier 50.0 sat/vB fee 6914 sat/137 vB allowed=True in mem=True; same note outpoint=True
   OK Z3b the top rung (50 sat/vB) confirms and returns note_value - its embedded fee to cold
-      txid 0cb9f9f74a66a29e..., conf=1, output0=993,150 sat (note 1,000,000 - fee 6850 sat = 50.0 sat/vB), cold spk matches=True
+      txid 29a07375f9a03d5f..., conf=1, output0=993,086 sat (note 1,000,000 - fee 6914 sat = 50.5 sat/vB), cold spk matches=True
   OK K1a 3-of-3 delayed spend verifies offline (188 vB) and is refused before the delay (non-BIP68-final)
       hc=629, tip=730, self-verify=True, vsize=188, allowed=False, reason=non-BIP68-final
   OK K1b 3-of-3 spend with all three signatures is accepted at tip hc+143 (CSV boundary)

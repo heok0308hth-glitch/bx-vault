@@ -35,6 +35,7 @@ Output: vault_proto_results.json
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 
@@ -432,7 +433,57 @@ def build_cancel(dep, fee_sats: int = 500, tower_fee_inputs: list[tuple[B.TxOut,
 # ======================================================================================
 
 SIGHASH_SINGLE_ANYONECANPAY = B.SIGHASH_SINGLE | B.SIGHASH_ANYONECANPAY  # 0x83
-P2TR_DUST_SAT = 330
+P2TR_DUST_SAT = 330       # measured on Core 32.1: a 330-sat P2TR output relays, 329 is dust
+
+# Replacement rules measured on Bitcoin Core 32.1.0 (regtest, default policy):
+#   incrementalrelayfee = 1e-6 BTC/kvB = 0.1 sat/vB (getmempoolinfo).
+# A replacement must (a) improve the feerate diagram in weight units and (b)
+# pay the old fee plus incrementalrelayfee * its own vsize. For a 137-vB rung
+# that second term is ceil(0.1 * 137) = 14 sat, so a rung at the same nominal
+# rate as a 138-vB thief (551 WU vs 546 WU) does NOT replace it: 2740 sat vs
+# 2760 sat needs 2760 + 14 = 2774 sat. build_tiered_cancels therefore adds the
+# buffer below so each rung beats a thief paying that same rate.
+INCREMENTAL_RELAY_FEE_SAT_VB = 0.1   # Core 32.1 default incrementalrelayfee
+THIEF_HOT_VSIZE = 138                # 1-of-1 delayed-hot theft, 551 WU (measured)
+THIEF_HOT_WEIGHT = 551
+RUNG_VSIZE = 137                     # cold-leaf 0x81 cancel, 546 WU (measured)
+RUNG_WEIGHT = 546
+RUNG_REPLACEMENT_BUFFER_SATS = 14    # ceil(0.1 sat/vB * 137 vB) for a 137-vB rung
+
+
+def min_replacement_fee(old_fee_sats: int, old_weight: int, new_weight: int, new_vsize: int,
+                        incremental_sat_vb: float = INCREMENTAL_RELAY_FEE_SAT_VB) -> int:
+    """Smallest fee (sat) a replacement must pay on Core 32.1 default policy.
+
+    Two independent rules, both measured (regtest_e2e_ladder.py):
+      * feerate diagram in WU: ceil(old_fee * new_weight / old_weight);
+      * incremental relay fee: old_fee + ceil(incremental_sat_vb * new_vsize),
+        where incrementalrelayfee is 0.1 sat/vB (not 1 sat/vB) on Core 32.1.
+    The higher of the two is the threshold.
+    """
+    if old_fee_sats < 1 or old_weight < 1 or new_weight < 1 or new_vsize < 1:
+        raise ValueError("fees and sizes must be positive")
+    diagram = max(1, int(math.ceil(old_fee_sats * new_weight / old_weight)))
+    bump = old_fee_sats + max(1, int(math.ceil(incremental_sat_vb * new_vsize)))
+    return max(diagram, bump)
+
+
+def ladder_rung_fee(rate: float, vsize: int = RUNG_VSIZE) -> int:
+    """Fee (sat) for a rung at `rate` sat/vB that beats a 1-of-1 thief (138 vB,
+    551 WU) paying the same nominal rate, plus the incremental-relay buffer.
+
+    A 138-vB thief at r sat/vB pays ceil(r * 138); a 137-vB rung needs that
+    plus ceil(0.1 * 137) = 14 sat on Core 32.1. This also covers the plain
+    ceil(rate * vsize) target because the buffer and the 1-vB difference are
+    both positive. Measured equality at 1/5/15/50/150/500 sat/vB:
+    152/704/2084/6914/20714/69014 sat.
+    """
+    rate = float(rate)
+    if rate <= 0:
+        raise ValueError("fee_rates must be positive")
+    thief_fee = max(1, int(math.ceil(rate * THIEF_HOT_VSIZE)))
+    armed = min_replacement_fee(thief_fee, THIEF_HOT_WEIGHT, RUNG_WEIGHT, vsize)
+    return max(max(1, int(math.ceil(rate * vsize))), armed)
 
 
 def _p2tr_key_spk(sk: bytes) -> bytes:
@@ -485,11 +536,15 @@ def build_single_cancel(dep, base_fee_sats: int = 0, sequence: int = RBF_SEQUENC
     (base_fee_sats > 0). A 0x83 cancel with an embedded fee is a bearer
     coupon for that fee - whoever holds the signed transaction can add its own
     input and an output 1 that takes the embedded fee back, and the cold
-    signature stays valid (measured on Core 32.1: the 100 sat/vB rung, 13,700
-    sat, became a 0.1 sat/vB cancel plus 13,676 sat to the holder, and mined).
-    0x81 fixes the output set, so anyone may still add fee inputs but nobody
-    can take fee out. Pass hash_type=0x83 explicitly to get the old
+    signature stays valid (measured on Core 32.1: the old 100 sat/vB rung,
+    13,700 sat, became a 0.1 sat/vB cancel plus 13,676 sat to the holder, and
+    mined). 0x81 fixes the output set, so anyone may still add fee inputs but
+    nobody can take fee out. Pass hash_type=0x83 explicitly to get the old
     behaviour.
+
+    A fee-paying cancel whose cold output is below the 330-sat P2TR dust limit
+    is refused here: Core 32.1 rejects it with `dust` (measured: 330 relays,
+    329 does not; regtest_e2e_ladder.py L6).
     """
     note = note or dep.get("note") or NOTE
     cold_sk = cold_sk or KEYS.cold
@@ -506,6 +561,10 @@ def build_single_cancel(dep, base_fee_sats: int = 0, sequence: int = RBF_SEQUENC
         dest_spk = B.p2tr_scriptpubkey(dest_key)
     if base_fee_sats >= dep["note_value"]:
         raise ValueError("base_fee_sats eats the whole note")
+    if base_fee_sats > 0 and dep["note_value"] - base_fee_sats < P2TR_DUST_SAT:
+        raise ValueError(
+            "fee-paying cancel would leave %d sat to cold, below the %d-sat P2TR dust limit"
+            % (dep["note_value"] - base_fee_sats, P2TR_DUST_SAT))
     outs = [B.TxOut(dep["note_value"] - base_fee_sats, bytes(dest_spk))]
     if anchor:
         outs.append(B.TxOut(0, B.p2a_spk()))
@@ -582,11 +641,20 @@ def build_tiered_cancels(dep, fee_rates=(1, 5, 20, 100), note: "VaultNote | None
                          hash_type: int = B.SIGHASH_ALL | B.SIGHASH_ANYONECANPAY) -> list[dict]:
     """A ladder of pre-signed cancels, one per fee rate (sat/vB).
 
-    Each rung is a full 1-in/1-out cancel that embeds ceil(rate * vsize) sat
-    of fee, all signed at deposit time over the same note outpoint with
-    nSequence 0xFFFFFFFD. Only one can confirm; a higher rung replaces a lower
-    one in the mempool, so when the towers are unreachable the cold/backup
-    wallet can walk the ladder up without the cold key being online.
+    Each rung is a full 1-in/1-out cancel signed at deposit time over the same
+    note outpoint with nSequence 0xFFFFFFFD. Only one can confirm; a higher
+    rung replaces a lower one in the mempool, so when the towers are
+    unreachable the cold/backup wallet can walk the ladder up without the cold
+    key being online.
+
+    Fee per rung = ladder_rung_fee(rate) = ceil(rate * 138) + 14 sat, not
+    ceil(rate * 137): on Core 32.1 a replacement must pay the old fee plus
+    incrementalrelayfee (0.1 sat/vB) times its own vsize, so a 137-vB rung
+    paying the same nominal rate as a 138-vB thief does NOT replace it
+    (measured: a 20 sat/vB rung of 2,740 sat fails against a 2,760-sat thief;
+    the minimum is 2,774 sat; regtest_e2e_ladder.py). The +14 sat buffer makes
+    each rung beat a thief at that same rate: 1/5/15/50/150/500 sat/vB =
+    152/704/2084/6914/20714/69014 sat.
 
     Rungs are signed SIGHASH_ALL|ANYONECANPAY (0x81) by default, not 0x83.
     With 0x83 the embedded fee is not bound to the miner: whoever holds a rung
@@ -594,24 +662,30 @@ def build_tiered_cancels(dep, fee_rates=(1, 5, 20, 100), note: "VaultNote | None
     32.1). 0x81 keeps the size (137 vB) and the "anyone can add a fee input"
     property, and removes the capture. hash_type=0x83 restores the old ladder.
     """
-    import math
     out = []
     for rate in fee_rates:
         rate = float(rate)
         if rate <= 0:
             raise ValueError("fee_rates must be positive")
-        fee = max(1, int(math.ceil(rate * 137)))      # 137 vB is the cold-leaf cancel shape
+        fee = ladder_rung_fee(rate)
         tx = None
         for _ in range(5):
             tx = build_single_cancel(dep, base_fee_sats=fee, sequence=sequence, note=note,
                                      dest_spk=dest_spk, cold_sk=cold_sk, anchor=False,
                                      hash_type=hash_type)
-            need = max(1, int(math.ceil(rate * tx.vsize())))
+            need = ladder_rung_fee(rate, vsize=tx.vsize())
             if need == fee:
                 break
             fee = need
+        thief_fee = max(1, int(math.ceil(rate * THIEF_HOT_VSIZE)))
         out.append({"fee_rate": rate, "fee_sats": fee, "vsize": tx.vsize(),
+                    "weight": tx.weight(),
                     "effective_feerate": fee / tx.vsize(), "tx": tx,
+                    "thief_same_rate_fee_sats": thief_fee,
+                    "min_replace_same_rate_thief": min_replacement_fee(
+                        thief_fee, THIEF_HOT_WEIGHT, RUNG_WEIGHT, tx.vsize()),
+                    "replaces_same_rate_thief": fee >= min_replacement_fee(
+                        thief_fee, THIEF_HOT_WEIGHT, RUNG_WEIGHT, tx.vsize()),
                     "prevouts": tx._prevouts, "self_verify": B.verify_p2tr(tx, 0, tx._prevouts)})
     return out
 
@@ -928,7 +1002,9 @@ class Mempool:
 # One price for every dollar figure in this file. It is an assumption, not a
 # measurement: update it and the date together, or quote sats only.
 BTC_USD = 43_899.0
-BTC_USD_DATE = "2026-12-16"
+# CoinGecko reading at 18:33 UTC on 2026-12-05 (BTC fell 11.95% that day);
+# not a 2026-12-16 close (CoinMarketCap's 12-16 close was $43,981.74).
+BTC_USD_DATE = "2026-12-05"
 
 
 def scenario_pinning():
@@ -1728,6 +1804,89 @@ def scenario_kofk_keypath():
 
 
 # ======================================================================================
+# 11g. S15. Pre-maturity move (primary defence) + geometric 0x81 ladder (insurance)
+# ======================================================================================
+
+def scenario_ladder_insurance():
+    hr("S15. Pre-maturity move + geometric 0x81 ladder: replacement thresholds by bracket")
+    dep = build_deposit(note_value=1_000_000)
+    note_value = dep["note_value"]
+    brackets = (1, 5, 15, 50, 150, 500)
+    tiers = build_tiered_cancels(dep, fee_rates=brackets)
+    rows = []
+    print(f"  note {note_value:,} sat; thief = 1-of-1 delayed-hot spend {THIEF_HOT_VSIZE} vB "
+          f"({THIEF_HOT_WEIGHT} WU); rung = 0x81 cold-leaf cancel {RUNG_VSIZE} vB ({RUNG_WEIGHT} WU)")
+    print(f"  Core 32.1 incrementalrelayfee {INCREMENTAL_RELAY_FEE_SAT_VB} sat/vB -> a 137-vB rung needs "
+          f"thief_fee + {RUNG_REPLACEMENT_BUFFER_SATS} sat; tower-change 238 vB (949 WU), "
+          f"self-rescue package 303 vB (1,208 WU)")
+    print(f"  {'rate':>6} {'thief':>7} {'rung':>7} {'f*':>6} {'%note':>7} {'tower':>7} {'f*t':>6} "
+          f"{'pkg':>7} {'f*p':>6} {'next_rung':>10} {'overpay':>8}")
+    for i, (rate, t) in enumerate(zip(brackets, tiers)):
+        thief_fee = int(math.ceil(rate * THIEF_HOT_VSIZE))
+        rung_fee = t["fee_sats"]
+        rung_min = min_replacement_fee(thief_fee, THIEF_HOT_WEIGHT, RUNG_WEIGHT, RUNG_VSIZE)
+        tower_min = min_replacement_fee(thief_fee, THIEF_HOT_WEIGHT, 949, 238)
+        pkg_min = min_replacement_fee(thief_fee, THIEF_HOT_WEIGHT, 1208, 303)
+        next_fee = tiers[i + 1]["fee_sats"] if i + 1 < len(tiers) else None
+        thief_just_above = int(math.ceil((rate + 0.01) * THIEF_HOT_VSIZE))
+        overpay = (round(next_fee / thief_just_above, 2) if next_fee else None)
+        max_thief_rate = (rung_fee - RUNG_REPLACEMENT_BUFFER_SATS) // THIEF_HOT_VSIZE
+        sweep_fee = int(math.ceil(rate * RUNG_VSIZE))  # unopposed before maturity: no +14 buffer
+        row = {
+            "fee_rate": rate, "note_value_sat": note_value,
+            "thief_fee_sats": thief_fee, "rung_fee_sats": rung_fee,
+            "rung_effective_feerate": round(rung_fee / RUNG_VSIZE, 3),
+            "rung_fee_pct_of_note": round(100.0 * rung_fee / note_value, 3),
+            "min_replace_same_rate_thief_sats": rung_min,
+            "f_star_rung": round(rung_fee / thief_fee, 4),
+            "tower_change_min_fee_sats": tower_min,
+            "f_star_tower": round(tower_min / thief_fee, 4),
+            "self_rescue_package_min_fee_sats": pkg_min,
+            "f_star_package": round(pkg_min / thief_fee, 4),
+            "pre_maturity_sweep_fee_sats": sweep_fee,
+            "insurance_overhead_sats": rung_fee - sweep_fee,
+            "next_ladder_rung_fee_sats": next_fee,
+            "max_thief_rate_this_rung_beats_sat_vb": max_thief_rate,
+            "overpay_factor_for_thief_just_above_this_bracket": overpay,
+            "replaces_same_rate_thief": t["replaces_same_rate_thief"],
+        }
+        rows.append(row)
+        print(f"  {rate:>6} {thief_fee:>7,} {rung_fee:>7,} {rung_fee / thief_fee:>6.3f} "
+              f"{100.0 * rung_fee / note_value:>6.3f}% {tower_min:>7,} {tower_min / thief_fee:>6.3f} "
+              f"{pkg_min:>7,} {pkg_min / thief_fee:>6.3f} "
+              f"{('' if next_fee is None else format(next_fee, ',')):>10} "
+              f"{('uncovered' if overpay is None else format(overpay, '.2f') + 'x'):>8}")
+    print(f"  pre-maturity (tip <= hc+142): the same rung is unopposed, fee ceil(rate*137) = "
+          f"{rows[0]['pre_maturity_sweep_fee_sats']:,} .. {rows[-1]['pre_maturity_sweep_fee_sats']:,} sat; "
+          f"the +14-sat buffer and the thief-sized fee are only insurance for a missed deadline.")
+    assert [t["fee_sats"] for t in tiers] == [152, 704, 2084, 6914, 20714, 69014]
+    assert all(t["replaces_same_rate_thief"] for t in tiers)
+    assert all(t["tx"].inputs[0].witness[0][-1] == B.SIGHASH_ALL | B.SIGHASH_ANYONECANPAY
+               for t in tiers)
+    # the review's 20 sat/vB case is between brackets 15 and 50: check the formula at 20
+    t20 = min_replacement_fee(2760, THIEF_HOT_WEIGHT, 949, 238)
+    p20 = min_replacement_fee(2760, THIEF_HOT_WEIGHT, 1208, 303)
+    assert t20 == 4754 and p20 == 6051
+    print(f"  review 20 sat/vB case (thief 2,760 sat): tower min {t20:,} sat (f*=1.722), "
+          f"1P1C package min {p20:,} sat (f*=2.192); rung-shape min 2,774 sat (f*=1.005)")
+    out = {
+        "id": "S15_ladder_insurance_and_pre_maturity",
+        "note_value_sat": note_value,
+        "incremental_relay_fee_sat_vb": INCREMENTAL_RELAY_FEE_SAT_VB,
+        "thief_hot_vsize": THIEF_HOT_VSIZE, "thief_hot_weight": THIEF_HOT_WEIGHT,
+        "rung_vsize": RUNG_VSIZE, "rung_weight": RUNG_WEIGHT,
+        "rung_replacement_buffer_sats": RUNG_REPLACEMENT_BUFFER_SATS,
+        "rows": rows,
+        "at_20_sat_vb": {"thief_fee_sats": 2760, "tower_min_fee_sats": t20,
+                         "tower_f_star": round(t20 / 2760, 4),
+                         "package_min_fee_sats": p20,
+                         "package_f_star": round(p20 / 2760, 4)},
+    }
+    RESULTS["scenarios"].append(out)
+    return out
+
+
+# ======================================================================================
 # 12. Network checks against mempool.space. Off unless BX_NETWORK=1.
 # ======================================================================================
 
@@ -1809,6 +1968,7 @@ def main():
     scenario_hotkey_2of2()
     scenario_zero_burn()
     scenario_kofk_keypath()
+    scenario_ladder_insurance()
     if os.environ.get("BX_NETWORK") == "1":
         network_checks()
     else:

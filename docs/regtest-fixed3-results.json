@@ -1,7 +1,7 @@
 {
- "generated_at": "2026-12-18 22:35:22",
+ "generated_at": "2026-12-18 23:38:08",
  "core_version": "/Satoshi:32.1.0/",
- "what_this_is": "the fixed3 re-run plus the zero-burn/keypath round: every hardening claim checked against Bitcoin Core 32.1",
+ "what_this_is": "the fixed3 re-run plus the zero-burn/keypath round, the 0x81 fix check and the pre-maturity + 0x81 ladder round: every hardening claim checked against Bitcoin Core 32.1",
  "regtest_runs": {
   "regtest_e2e.py": {
    "passed": 15,
@@ -37,11 +37,21 @@
    "passed": 13,
    "total": 13,
    "file": "docs/regtest-zeroburn-results.json"
+  },
+  "regtest_e2e_ladder.py": {
+   "passed": 22,
+   "total": 22,
+   "file": "docs/regtest-ladder-results.json"
+  },
+  "exp_v62_fixcheck.py": {
+   "passed": 2,
+   "total": 2,
+   "file": "docs/exp_v62_fixcheck.json"
   }
  },
  "regtest_total": {
-  "passed": 74,
-  "total": 74
+  "passed": 98,
+  "total": 98
  },
  "evidence": {
   "deposit_is_standard_240_sat_anchor": {
@@ -123,6 +133,146 @@
    "test": "K1f the key-path cold cancel (111 vB, 1-in/1-out, no CSV) is accepted right after the deposit, mines, and gives f* = 111/188 = 0.590",
    "ok": true,
    "detail": "deposit at 876, vsize=111, allowed=True, send=True err=None; conf=1, output=999,500 sat to cold; f*=0.590 (3-of-3 theft 188 vB; cold-leaf cancel 137 vB would be 0.729)"
+  },
+  "pre_maturity_refuses_thief_at_tip_hc_plus_142": {
+   "test": "L1a tip = hc+142: a delayed-hot thief at every bracket 1/5/15/50/150/500 sat/vB is refused as non-BIP68-final (no fee buys entry before maturity)",
+   "ok": true,
+   "detail": "hc=131, tip=273 (= hc+142); allowed=1:False, 5:False, 15:False, 50:False, 150:False, 500:False; reason[500]=non-BIP68-final"
+  },
+  "buffered_0x81_rung_replaces_same_rate_thief": {
+   "test": "L3[15] thief-first: unbuffered 2055 sat rung refused (insufficient fee); buffered rung 2,084 sat replaces the 2,070 sat thief (min 2,084 = thief+14), mines",
+   "ok": true,
+   "detail": "thief 138 vB/551 WU fee 2,070 sat; rung 2,084 sat/137 vB/546 WU (eff 15.21 sat/vB); same-rate rung allowed=True; old-style allowed=False (insufficient fee); bisect min=2,084; lower rung refused=True; replaced=True; conf=1 out0=997,916"
+  },
+  "minimum_rung_bump_14_sat": {
+   "test": "L5 minimum bump between two 137-vB 0x81 rungs is 14 sat (1,000 -> 1,014); 1,013 sat is refused with insufficient fee (+1 sat is not enough)",
+   "ok": true,
+   "detail": "base fee 1,000 sat in mem=True; bisect min second fee=1,014 (delta 14); 1,013 allowed=False reason=insufficient fee; Core 32.1 incrementalrelayfee=1e-06 BTC/kvB = 0.1 sat/vB, ceil(0.1*137)=14"
+  },
+  "cold_output_dust_boundary_330": {
+   "test": "L6 dust boundary: a 330-sat P2TR cold output relays and 329 sat is refused as dust; build_single_cancel accepts the 330-sat one and refuses the 329-sat one",
+   "ok": true,
+   "detail": "output 330 allowed=True; output 329 allowed=False (dust); builder accepts 330=True, refuses 329=True"
+  },
+  "tower_change_dust_boundary_330": {
+   "test": "L7 tower-change boundary (0x83, 238 vB / 949 WU): 330 sat change relays, 329 sat is refused as dust; the builder refuses 329",
+   "ok": true,
+   "detail": "vsize=238 weight=949 change=330 allowed=True; change=329 allowed=False (dust); builder refused 329=True"
+  },
+  "tower_change_20_sat_vb_threshold_4754": {
+   "test": "L8b the same 20 sat/vB thief against the 0x83 tower-change cancel (238 vB, 949 WU): 4,753 sat is refused, 4,754 sat replaces and mines, change 15,246 sat returned to the tower",
+   "ok": true,
+   "detail": "4,753 allowed=False (replacement-failed); 4,754 allowed=True; replaced=True; vsize=238 weight=949; out cold=1,000,000, change=15,246 (20,000-4,754); f*=4,754/2,760=1.722 vs rung f*=2,774/2,760=1.005"
+  },
+  "fixed_0x81_rung_accepted_and_mined": {
+   "test": "F1 the fixed 0x81 rung itself is accepted and mined as signed",
+   "ok": true,
+   "detail": {
+    "fee_sat": 13814,
+    "vsize": 137,
+    "confirmations": 1,
+    "cold_output": 986186
+   }
+  },
+  "capture_of_fixed_0x81_rung_refused": {
+   "test": "F2 capture of the fixed (0x81) 100 sat/vB rung is refused by Core 32.1",
+   "ok": true,
+   "detail": {
+    "hash_type": "0x81",
+    "allowed": false,
+    "reject": "mempool-script-verify-flag-failed (Invalid Schnorr signature)"
+   }
+  }
+ },
+ "ladder_measurements": {
+  "incremental_relay_fee_btc_kvb": 1e-06,
+  "min_relay_fee_btc_kvb": 1e-06,
+  "l1_l2_pre_maturity": {
+   "hc": 131,
+   "unopposed_tip": 273,
+   "rung_used_fee_sats": 152,
+   "rung_used_txid": "487fc988cf00779c1b9e2b0cbffbf1ddab2576ccee22bc74d5d99d488ce5e197",
+   "thief_refused_at_tip": true,
+   "rungs_accepted": true
+  },
+  "bracket_races": [
+   {
+    "fee_rate": 1,
+    "thief_fee_sats": 138,
+    "rung_fee_sats": 152,
+    "rung_effective_feerate": 1.109,
+    "same_rate_rung_replaces_thief": true,
+    "unbuffered_rung_rejected": true,
+    "bisect_min_rung_fee_sats": 152,
+    "rung_first_same_rate_thief_allowed": false,
+    "bisect_min_thief_fee_sats": 166,
+    "formula_min_thief_fee_sats": 166
+   },
+   {
+    "fee_rate": 5,
+    "thief_fee_sats": 690,
+    "rung_fee_sats": 704,
+    "rung_effective_feerate": 5.139,
+    "same_rate_rung_replaces_thief": true,
+    "unbuffered_rung_rejected": true,
+    "bisect_min_rung_fee_sats": 704,
+    "rung_first_same_rate_thief_allowed": false,
+    "bisect_min_thief_fee_sats": 718,
+    "formula_min_thief_fee_sats": 718
+   },
+   {
+    "fee_rate": 15,
+    "thief_fee_sats": 2070,
+    "rung_fee_sats": 2084,
+    "rung_effective_feerate": 15.212,
+    "same_rate_rung_replaces_thief": true,
+    "unbuffered_rung_rejected": true,
+    "bisect_min_rung_fee_sats": 2084,
+    "rung_first_same_rate_thief_allowed": false,
+    "bisect_min_thief_fee_sats": 2104,
+    "formula_min_thief_fee_sats": 2104
+   },
+   {
+    "fee_rate": 50,
+    "thief_fee_sats": 6900,
+    "rung_fee_sats": 6914,
+    "rung_effective_feerate": 50.467,
+    "same_rate_rung_replaces_thief": true,
+    "unbuffered_rung_rejected": true,
+    "bisect_min_rung_fee_sats": 6914,
+    "rung_first_same_rate_thief_allowed": false,
+    "bisect_min_thief_fee_sats": 6978,
+    "formula_min_thief_fee_sats": 6978
+   },
+   {
+    "fee_rate": 150,
+    "thief_fee_sats": 20700,
+    "rung_fee_sats": 20714,
+    "rung_effective_feerate": 151.197,
+    "same_rate_rung_replaces_thief": true,
+    "unbuffered_rung_rejected": true,
+    "bisect_min_rung_fee_sats": 20714,
+    "rung_first_same_rate_thief_allowed": false,
+    "bisect_min_thief_fee_sats": 20904,
+    "formula_min_thief_fee_sats": 20904
+   },
+   {
+    "fee_rate": 500,
+    "thief_fee_sats": 69000,
+    "rung_fee_sats": 69014,
+    "rung_effective_feerate": 503.752,
+    "same_rate_rung_replaces_thief": true,
+    "unbuffered_rung_rejected": true,
+    "bisect_min_rung_fee_sats": 69014,
+    "rung_first_same_rate_thief_allowed": false,
+    "bisect_min_thief_fee_sats": 69646,
+    "formula_min_thief_fee_sats": 69646
+   }
+  ],
+  "min_rung_bump": {
+   "base_fee": 1000,
+   "min_next_fee": 1014,
+   "increment": 14
   }
  },
  "offline": {
@@ -130,7 +280,7 @@
    "exit": 0,
    "tail": [
     "==============================================================================",
-    "111 checks passed, 0 failed",
+    "130 checks passed, 0 failed",
     "=============================================================================="
    ],
    "transcript": "docs/offline-tests-transcript.txt"
@@ -138,12 +288,21 @@
   "demo_check": {
    "exit": 0,
    "tail": [
-    "  ok   a flipped bit fails the signature                    실패 — 서명 1비트를 뒤집으면 검증이 거절한다.",
-    "  ok   reset restores the check                             서명 통과 — 금액·목적지·수수료가 64바이트 서명에 묶여 있습니다.",
+    "  ok   f* correction: tower 4,754/1.722, package 6,051/2.192  f* 정정  · 20 sat/vB 도둑 2,760 sat 기준: 타워 변경 238 vB/949 WU → 4,754 sat (f* 1.722",
+    "  ok   footer counts equal docs results                     검증 수치 — 오프라인 130/130 · BIP 벡터 66/66 · conformance 7/7 · Core 32.1 regtest 96/9",
     "0 failed"
    ],
    "transcript": "docs/demo-check-transcript.txt"
+  },
+  "demo_playwright": {
+   "exit": 0,
+   "tail": [
+    "  ok   bx1: reset restores valid                                서명 통과 — 금액·목적지·수수료가 64바이트 서명에 묶여 있습니다.",
+    "  ok   mobile 390px: no horizontal overflow                     overflow=0px",
+    "0 failed"
+   ],
+   "transcript": "docs/demo-playwright-transcript.txt"
   }
  },
- "how_the_node_was_run": "Core 32.1.0 regtest with the node's default settings; its policy is the standard one, measured rather than assumed: regtest_diag_dust.py offers a 294-sat output and the node refuses it with \"dust, tx with dust output must be 0-fee\" (docs/regtest-diag-dust.json). Every script ran in its own fresh data directory (run_regtest.sh FRESH=1 default). Sharing one node over a long batch fails: regtest halves the subsidy every 150 blocks, so the later scripts build coinbase spends with negative outputs (bad-txns-vout-negative). Every script writes its own result file and run_regtest.sh keeps its transcript next to it."
+ "how_the_node_was_run": "Core 32.1.0 regtest with the node's default settings; its policy is the standard one, measured rather than assumed: regtest_diag_dust.py offers a 294-sat output and the node refuses it with \"dust, tx with dust output must be 0-fee\" (docs/regtest-diag-dust.json). Every script ran in its own fresh data directory (run_regtest.sh FRESH=1 default). Sharing one node over a long batch fails: regtest halves the subsidy every 150 blocks, so the later scripts build coinbase spends with negative outputs (bad-txns-vout-negative). Every script writes its own result file and exits non-zero when any check fails, and run_regtest.sh exits with the number of failed scripts and keeps each transcript next to its result file."
 }

@@ -160,7 +160,9 @@ def main():
 
     with open(os.path.join(HERE, "docs", "regtest-extra-results.json"), "w") as f:
         json.dump(OUT, f, indent=1)
-    print(f"\n=== regtest extra: {sum(t['ok'] for t in OUT['tests'])}/{len(OUT['tests'])} ===")
+    passed = sum(t["ok"] for t in OUT["tests"])
+    print(f"\n=== regtest extra: {passed}/{len(OUT['tests'])} ===")
+    raise SystemExit(0 if passed == len(OUT["tests"]) else 1)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,11 @@ disk with no network and no build step. A browser cannot be driven from here
     refresh_chain.py and smscodec.py compute *now* - the page is never allowed
     to agree with itself instead of with the prototype;
   * the four script blocks run under quickjs with a small DOM shim, and
-    BX.selfTest takes every one of those numbers byte for byte (29/29);
+    BX.selfTest takes every one of those numbers byte for byte (31/31),
+    including the six 0x81 ladder fees (152..69,014 sat) and the corrected
+    f* values (tower 4,754 sat / 1.722, package 6,051 sat / 2.192);
+  * the ladder table, the f* correction and the footer counts match the docs
+    results (docs/regtest-fixed3-results.json, docs/signet-check-results.json);
   * the timetable model's numbers are compared with refresh_chain's policy
     functions (burn_blocks, tower_response) and with D_DELAY;
   * the page logic renders all 16 scene x spacing combinations, moves the
@@ -284,6 +288,21 @@ def main() -> int:
           "실패" in txt("bx-verdict") and "1비트" in txt("bx-verdict"), txt("bx-verdict")[:60])
     js("document.getElementById('bx-reset').fire('click')")
     check("reset restores the check", "통과" in txt("bx-verdict"), txt("bx-verdict")[:50])
+
+    # the 0x81 ladder table and the corrected f*
+    lg = txt("ladder-body")
+    check("ladder table: six 0x81 rungs 152..69,014 sat",
+          lg.count("0x81") == 6 and all(f in lg for f in ("152", "704", "2,084", "6,914", "20,714", "69,014")),
+          "0x81 rows=%d" % lg.count("0x81"))
+    fs_txt = txt("fstar-body")
+    check("f* correction: tower 4,754/1.722, package 6,051/2.192",
+          all(x in fs_txt for x in ("4,754", "1.722", "6,051", "2.192")), fs_txt[:80])
+    c = gen_expect._counts()
+    vc = txt("verified-counts")
+    check("footer counts equal docs results",
+          c["offline"] in vc and c["regtest"] in vc and c["fixcheck"] in vc
+          and c["signet"] in vc and ("자체 검증 %d/%d" % (st["total"], st["total"])) in vc,
+          vc[:78])
 
     print("\n%d failed" % len(failures))
     return 1 if failures else 0
