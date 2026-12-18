@@ -96,8 +96,10 @@
   ol.ev li b { font: 11.5px var(--mono); color: var(--dim); font-weight: 400; }
   ol.ev li.future { opacity: .45; }
   ol.ev li .k { font: 10.5px var(--mono); color: var(--dim); margin-left: 6px; }
+  .table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { text-align: left; padding: 5px 7px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th, td { text-align: left; padding: 5px 7px; border-bottom: 1px solid var(--line); vertical-align: top;
+           overflow-wrap: anywhere; word-break: break-word; }
   th { color: var(--dim); font-weight: 500; font-size: 11px; }
   td.num, th.num { text-align: right; font-family: var(--mono); }
   .mono { font-family: var(--mono); font-size: 11px; word-break: break-all; }
@@ -168,12 +170,14 @@
     <label for="btc">노트 금액 (BTC)</label>
     <input id="btc" type="number" min="0.001" max="10" step="0.01" value="0.1">
   </div>
+  <div class="table-wrap">
   <table>
     <thead><tr>
       <th>거래</th><th>txid</th><th class="num">nSequence</th><th class="num">vB</th><th class="num">출력 (sat)</th>
     </tr></thead>
     <tbody id="txlist"></tbody>
   </table>
+  </div>
   <div id="amt-sum" class="note"></div>
 </section>
 
@@ -192,6 +196,7 @@
 <section>
   <h2>④ 수수료 사다리 (0x81) · f* 정정 <em>예치 때 미리 서명하는 137 vB 취소 6단</em></h2>
   <p class="lead">같은 수수료율의 도둑 거래(138 vB, 551 WU)를 실제로 교체하려면 Core 32.1은 도둑 수수료에 더해 <b>incrementalrelayfee 0.1 sat/vB × 137 vB = 14 sat</b>을 요구한다. 그래서 각 단은 도둑 수수료 + 14 sat으로 서명한다. 0x81(ALL|ANYONECANPAY)이라 수수료를 가로채는 입력 추가는 막히고 수수료 입력만 더할 수 있다. 만기 전(tip ≤ hc+142)에는 도둑 거래가 non-BIP68-final이라 이 사다리 없이도 가장 낮은 단이 경쟁 없이 채굴된다.</p>
+  <div class="table-wrap">
   <table>
     <thead><tr>
       <th class="num">구간 (sat/vB)</th><th class="num">사다리 단 (sat)</th><th class="num">vB · WU</th>
@@ -200,6 +205,7 @@
     </tr></thead>
     <tbody id="ladder-body"></tbody>
   </table>
+  </div>
   <div id="fstar-note" class="note"></div>
   <div id="fstar-body" class="verdict ok"></div>
 </section>
