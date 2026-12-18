@@ -18,10 +18,12 @@ printed: every size and txid below is recomputed from serialized bytes, and ever
 signature is checked against a sighash recomputed here rather than against the
 verifier inside `verify_p2tr` that the signer's own code path wrote.
 
-The last tier is the one that needs explaining. Signet cannot mine locally: its
-per-block retarget hardens the target after block 1, so `bitcoind -signet` stalls
-at height 1 and a faucet coin is the only way to get money on the public chain,
-which is a person pressing a button. `--strict-node` therefore takes a regtest
+The last tier is the one that needs explaining. A local signet does not mine
+usefully with default RPC limits: signet's powLimit (bits 1e0377ae) needs about
+4.8M hashes per block and `generatetoaddress` defaults to `maxtries` 1,000,000,
+so `bitcoind -signet` returned no blocks with the default call and a faucet coin
+is the only way to get money on the public chain, which is a person pressing a
+button. `--strict-node` therefore takes a regtest
 node started with `-acceptnonstdtxn=0` - the policy signet runs - and sends the
 same transactions through it, so "allowed" there means standard, not merely
 consensus-valid. docs/SIGNET_GUIDE.md says what each tier does and does not prove.

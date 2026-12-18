@@ -95,7 +95,7 @@
    "tier": "offline",
    "name": "the whole flow is deterministic: same funding, same five txids",
    "ok": true,
-   "detail": "3e9f4ab3015f b419d1d68665 e08a84ab7657 ae461744087f 6e72c86a672a"
+   "detail": "3e9f4ab3015f b7d35b10633a e08a84ab7657 e34fdae837a5 6e72c86a672a"
   },
   {
    "tier": "node:signet",
@@ -119,7 +119,7 @@
    "tier": "node:signet",
    "name": "V cancel: the node reads back our txid, vsize and version",
    "ok": true,
-   "detail": "b419d1d686654aef... vsize=137 (ours 137) version=3 weight=546"
+   "detail": "b7d35b10633aff5b... vsize=137 (ours 137) version=3 weight=546"
   },
   {
    "tier": "node:signet",
@@ -131,7 +131,7 @@
    "tier": "node:signet",
    "name": "V C1: the node reads back our txid, vsize and version",
    "ok": true,
-   "detail": "ae461744087ff93c... vsize=137 (ours 137) version=3 weight=546"
+   "detail": "e34fdae837a5dd05... vsize=137 (ours 137) version=3 weight=546"
   },
   {
    "tier": "node:signet",
@@ -191,9 +191,9 @@
   "note_address_bc": "bc1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqk6v7je",
   "note_address": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk",
   "deposit_txid": "3e9f4ab3015fcb76392a548d441c0c88d962bfaa282425019e64dd75f7f5155d",
-  "cancel_txid": "b419d1d686654aef1fe6ae34c449c0a5bb9916bb0fef1a5fca59d21648a2434d",
+  "cancel_txid": "b7d35b10633aff5b5542ec0aca60d0e3439af7e5d0df036df6b60c095c2e1b58",
   "r1_txid": "e08a84ab765739bee7c669411eb355c5f599c435ed765bc67c14705939a61b8f",
-  "c1_txid": "ae461744087ff93c3542d0798e6e5e8cad45421c8947f36feddd2590cf9cffb3",
+  "c1_txid": "e34fdae837a5dd05189ca7ae486c67b767384004916af95cf3ab5d1f0399f5a7",
   "child_txid": "6e72c86a672ad9cabf4192c9854099699bc69bbedb381856e09de1dab02adb6d"
  },
  "node": {
@@ -218,7 +218,7 @@
    {
     "name": "V cancel: the node reads back our txid, vsize and version",
     "ok": true,
-    "detail": "b419d1d686654aef... vsize=137 (ours 137) version=3 weight=546"
+    "detail": "b7d35b10633aff5b... vsize=137 (ours 137) version=3 weight=546"
    },
    {
     "name": "V R1: the node reads back our txid, vsize and version",
@@ -228,7 +228,7 @@
    {
     "name": "V C1: the node reads back our txid, vsize and version",
     "ok": true,
-    "detail": "ae461744087ff93c... vsize=137 (ours 137) version=3 weight=546"
+    "detail": "e34fdae837a5dd05... vsize=137 (ours 137) version=3 weight=546"
    },
    {
     "name": "V anchor child: the node reads back our txid, vsize and version",

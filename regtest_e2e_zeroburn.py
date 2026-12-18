@@ -13,7 +13,7 @@ ladder, and the 3-of-3 hot leaf + key-path cancel, on a real Bitcoin Core
         P2A anchor (output 1) through CPFP. The cancel alone is refused; the
         1P1C package [cancel, child] is accepted, mines, returns the full note
         to cold and the backup change (9,600 sat) to the backup key.
-    Z3  Pre-signed fee ladder: three SIGHASH_SINGLE|ANYONECANPAY cancels at
+    Z3  Pre-signed fee ladder: three SIGHASH_ALL|ANYONECANPAY (0x81) cancels at
         2 / 10 / 50 sat/vB, signed before any broadcast; each replaces the
         previous by BIP-125; the highest mines.
     K1  3-of-3 hot leaf (188 vB theft): refused before the CSV delay, accepted
@@ -280,10 +280,10 @@ def test_tiered_cancel_ladder():
                         and (i == 0 or ids[i - 1] not in mem))
         details.append(f"tier {t['fee_rate']} sat/vB fee {t['fee_sats']} sat/{t['vsize']} vB "
                        f"allowed={acc.get('allowed')} in mem={txid in mem if txid else False}")
-    record("Z3a three pre-signed SIGHASH_SINGLE|ANYONECANPAY cancels at 2/10/50 sat/vB: each is "
+    record("Z3a three pre-signed SIGHASH_ALL|ANYONECANPAY cancels at 2/10/50 sat/vB: each is "
            "accepted and the higher one replaces the previous by BIP-125",
            all(t["self_verify"] for t in tiers) and all(ok_steps)
-           and all(t["tx"].inputs[0].witness[0][-1] == 0x83 for t in tiers)
+           and all(t["tx"].inputs[0].witness[0][-1] == 0x81 for t in tiers)
            and all(t["tx"].inputs[0].sequence == V.RBF_SEQUENCE for t in tiers),
            "; ".join(details) + f"; same note outpoint={len({(t['tx'].inputs[0].prev_txid, t['tx'].inputs[0].prev_vout) for t in tiers}) == 1}")
 

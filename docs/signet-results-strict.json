@@ -60,7 +60,7 @@
   {
    "name": "P1 the public signet index answers with a chain height and feerates",
    "ok": true,
-   "detail": "tip=335583 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}"
+   "detail": "tip=335738 (ok) feerates={'fastestFee': 1, 'halfHourFee': 1, 'hourFee': 1, 'economyFee': 1, 'minimumFee': 1}"
   },
   {
    "name": "P2 the public index resolves the deposit address",
@@ -80,7 +80,7 @@
   {
    "name": "V cancel: the node reads back our txid, vsize and version",
    "ok": true,
-   "detail": "4725337293c3d6d0... vsize=137 (ours 137) version=3 weight=546"
+   "detail": "858764b95bd4e8ec... vsize=137 (ours 137) version=3 weight=546"
   },
   {
    "name": "V R1: the node reads back our txid, vsize and version",
@@ -90,7 +90,7 @@
   {
    "name": "V C1: the node reads back our txid, vsize and version",
    "ok": true,
-   "detail": "515c4634155e2ae0... vsize=137 (ours 137) version=3 weight=546"
+   "detail": "33b6f83643663978... vsize=137 (ours 137) version=3 weight=546"
   },
   {
    "name": "V anchor child: the node reads back our txid, vsize and version",
@@ -180,7 +180,7 @@
   {
    "name": "K10 stage 1's cancel confirms and takes the note",
    "ok": true,
-   "detail": "515c4634155e2ae0... conf=1 vsize=137 height=176"
+   "detail": "33b6f83643663978... conf=1 vsize=137 height=176"
   }
  ],
  "sizes": {
@@ -194,7 +194,7 @@
   "delayed_hot": 138
  },
  "network": {
-  "public_tip": 335583,
+  "public_tip": 335738,
   "public_fees": {
    "fastestFee": 1,
    "halfHourFee": 1,
@@ -245,9 +245,9 @@
   "note_address": "tb1p89qavlew8f23d6t392k6pgx6jutqrtsv4vj206jynlj08vu09ucqpj63gk",
   "note_scriptpubkey": "51203941d67f2e3a5516e9712aada0a0da971601ae0cab24a7ea449fe4f3b38f2f30",
   "deposit_txid": "17d2c71cf15a6a887063727bac62eefb8623f5f63a3274e629c11b7e252b881c",
-  "cancel_txid": "4725337293c3d6d0698dd6d799a90c3d77d77119160c798a1615a270fcd66a01",
+  "cancel_txid": "858764b95bd4e8ec7fc62c9e3b629598ee60258e48d132eede0517206abd6aea",
   "r1_txid": "830f7aa021b46078c8f518312819c5b7504876c1f6b11e159cf935670fedf964",
-  "c1_txid": "515c4634155e2ae034d354370e31b44ec32508b0ee51f07c6dc7ac113d859d06",
+  "c1_txid": "33b6f836436639780b15effde26d607058ad39834dcd1fbd4b71080773e6d26f",
   "child_txid": "b81abbf2e5743970520fe77cc3d3bbb230a4a5673d5cf0abaecfb1a14f69ddd6",
   "keys": {
    "cold": "da447b4ccafbc475790e12feff53d68a3005618b97082ddcab82873e97382afd",

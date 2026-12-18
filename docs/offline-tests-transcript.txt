@@ -55,7 +55,8 @@ tests/test_vault.py
   ok    test_tiered_cancels_are_a_pre_signed_fee_ladder
   ok    test_self_rescue_cancel_is_a_no_tower_cpfp_package
   ok    test_kofk_hot_leaf_and_keypath_cancel_drop_f_star
-21 passed, 0 failed
+  ok    test_fee_embedding_rung_cannot_be_captured_by_its_holder
+22 passed, 0 failed
 
 ==============================================================================
 tests/test_refresh.py
@@ -146,5 +147,5 @@ scenario runners
   smscodec.py      ok  ============================================================
 
 ==============================================================================
-110 checks passed, 0 failed
+111 checks passed, 0 failed
 ==============================================================================

@@ -260,7 +260,10 @@ def build_stage_cancels(chain: list[dict], fee_sats: int = 500,
     unspent remainder in output 1 as change (V.attach_tower_fee_with_change),
     removing the all-UTXO burn. With anchor=True on a stage cancel (see
     V.self_rescue_cancel) the cold/backup wallet can also pull the cancel by
-    CPFP without any tower.
+    CPFP without any tower. single=True requires fee_sats=0: a 0x83 cancel
+    that embeds a fee is a bearer coupon for that fee (whoever holds it can
+    append input 1 + output 1 and take the fee back, leaving the cancel at a
+    dust fee), so the fee in that shape is paid by the tower's own input.
 
     The input's nSequence is RBF_SEQUENCE (0xFFFFFFFD), not final: BIP-68 is
     disabled (the cold leaf has no CSV) and the cancel opts into BIP-125, so
@@ -275,6 +278,9 @@ def build_stage_cancels(chain: list[dict], fee_sats: int = 500,
     dest, _ = B.taproot_tweak(KEYS_pk(cold_sk), None)
     dest_spk = B.p2tr_scriptpubkey(dest)
     ht = V.SIGHASH_SINGLE_ANYONECANPAY if single else (B.SIGHASH_ANYONECANPAY | B.SIGHASH_ALL)
+    if single and fee_sats > 0:
+        raise ValueError("single=True (SIGHASH_SINGLE|ANYONECANPAY) must not embed a fee: "
+                         "a 0x83 cancel with a fee is capturable by its holder; use fee_sats=0")
     out = []
     for st in chain:
         tx = B.Tx(version=3, locktime=0,
@@ -290,11 +296,13 @@ def build_stage_cancels(chain: list[dict], fee_sats: int = 500,
     return out
 
 
-def build_single_stage_cancels(chain: list[dict], fee_sats: int = 500,
+def build_single_stage_cancels(chain: list[dict], fee_sats: int = 0,
                                cold_sk: bytes | None = None, note=None,
                                sequence: int = V.RBF_SEQUENCE) -> list[dict]:
     """build_stage_cancels(single=True): each stage cancel is signed
-    SIGHASH_SINGLE|ANYONECANPAY, ready for V.attach_tower_fee_with_change."""
+    SIGHASH_SINGLE|ANYONECANPAY with no embedded fee, ready for
+    V.attach_tower_fee_with_change. A fee embedded in a 0x83 cancel would be
+    capturable by its holder, so fee_sats must stay 0."""
     return build_stage_cancels(chain, fee_sats=fee_sats, cold_sk=cold_sk, note=note,
                                sequence=sequence, single=True)
 
@@ -836,7 +844,7 @@ def scenario_hardening():
           + "; ".join(f"K={k} up={up}: {tower_availability(k, up) * 100:.2f}%" for k in (1, 3, 5) for up in (0.99,)))
 
     # ---- (d) zero-burn tower fee on a stage cancel: SINGLE|ANYONECANPAY + change ----
-    c_single = build_single_stage_cancels(chain, fee_sats=500)[0]
+    c_single = build_single_stage_cancels(chain, fee_sats=0)[0]
     stage_utxo = {"txid": B.sha256(b"stage-tower-utxo"), "vout": 0, "value": 10_000,
                   "spk": _key_spk(tower_sk_a)}
     tx_change, prevs_change = V.attach_tower_fee_with_change(
@@ -846,7 +854,7 @@ def scenario_hardening():
     stage_fee = note_value + 10_000 - sum(o.value for o in tx_change.outputs)
     stage_change = tx_change.outputs[1].value
     assert c_single["tx"].inputs[0].witness[0][-1] == V.SIGHASH_SINGLE_ANYONECANPAY == 0x83
-    assert change_ok and same_stage_sig and stage_change == 8_000 and stage_fee == 2_500
+    assert change_ok and same_stage_sig and stage_change == 8_000 and stage_fee == 2_000
 
     # ---- (e) no tower: the cold/backup wallet pulls C1 through its P2A anchor (CPFP) ----
     backup_sk = V.KEYS.fees[2]
@@ -856,8 +864,8 @@ def scenario_hardening():
     rescue = V.self_rescue_cancel(stage_like, backup_utxo, 400, backup_sk)
     assert rescue["cancel_self_verify"] and rescue["child_self_verify"]
     assert rescue["cancel"].outputs[1].value == 0 and rescue["cancel"].outputs[1].script_pubkey == B.p2a_spk()
-    print(f"  zero-burn stage cancel: C1_single {c_single['tx'].vsize()} vB (0x83); with 10,000-sat tower UTXO "
-          f"fee {stage_fee} sat (500 embedded + 2,000) -> {tx_change.vsize()} vB, change {stage_change:,} sat "
+    print(f"  zero-burn stage cancel: C1_single {c_single['tx'].vsize()} vB (0x83, no embedded fee); with 10,000-sat tower UTXO "
+          f"fee {stage_fee} sat -> {tx_change.vsize()} vB, change {stage_change:,} sat "
           f"returned (same cold sig={same_stage_sig}, verify={change_ok})")
     print(f"  no-tower stage self-rescue: cancel {rescue['cancel'].vsize()} vB + child {rescue['child'].vsize()} vB "
           f"= {rescue['package_vsize']} vB package, fee 400 sat = {rescue['feerate']:.2f} sat/vB, "

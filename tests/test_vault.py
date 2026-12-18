@@ -400,7 +400,9 @@ def test_tiered_cancels_are_a_pre_signed_fee_ladder():
     for t in tiers:
         tx = t["tx"]
         assert t["self_verify"] and B.verify_p2tr(tx, 0, tx._prevouts)
-        assert tx.inputs[0].witness[0][-1] == V.SIGHASH_SINGLE_ANYONECANPAY
+        # fee-embedding rungs are ALL|ANYONECANPAY (0x81), not SINGLE|ACP (0x83):
+        # a 0x83 rung lets whoever holds it add an input + change output and keep the fee
+        assert tx.inputs[0].witness[0][-1] == B.SIGHASH_ALL | B.SIGHASH_ANYONECANPAY
         assert tx.inputs[0].sequence == V.RBF_SEQUENCE
         assert len(tx.inputs) == 1 and len(tx.outputs) == 1
         assert t["fee_sats"] >= t["fee_rate"] * t["vsize"]
@@ -498,6 +500,30 @@ def test_kofk_hot_leaf_and_keypath_cancel_drop_f_star():
 
 
 # --------------------------------------------------------------------------- #
+
+def test_fee_embedding_rung_cannot_be_captured_by_its_holder():
+    """A 0x83 rung with an embedded fee is a bearer coupon (measured on Core 32.1); 0x81 is not."""
+    dep = V.build_deposit()
+    holder_sk = V.KEYS.fees[0]
+    holder_spk = B.p2tr_scriptpubkey(B.taproot_tweak(V.KEYS.pk(holder_sk), None)[0])
+    for ht, capturable in ((V.SIGHASH_SINGLE_ANYONECANPAY, True),
+                           (B.SIGHASH_ALL | B.SIGHASH_ANYONECANPAY, False)):
+        rung = V.build_tiered_cancels(dep, fee_rates=[100], hash_type=ht)[0]
+        tx = rung["tx"]
+        extra = B.TxIn(B.sha256(b"holder-utxo"), 0, sequence=V.RBF_SEQUENCE)
+        prev_extra = B.TxOut(10_000, holder_spk)
+        cap = B.Tx(version=tx.version, locktime=tx.locktime,
+                   inputs=[i.clone() for i in tx.inputs] + [extra],
+                   outputs=[tx.outputs[0],
+                            B.TxOut(10_000 + rung["fee_sats"] - 30, holder_spk)])
+        prevs = list(tx._prevouts) + [prev_extra]
+        try:
+            ok = B.verify_p2tr(cap, 0, prevs)
+        except (B.ScriptError, ValueError):
+            ok = False
+        assert ok is capturable
+
+
 CASES = [
     test_deposit_never_issues_more_than_the_cap,
     test_float_policy_blocks_above_the_cap,
@@ -520,6 +546,7 @@ CASES = [
     test_tiered_cancels_are_a_pre_signed_fee_ladder,
     test_self_rescue_cancel_is_a_no_tower_cpfp_package,
     test_kofk_hot_leaf_and_keypath_cancel_drop_f_star,
+    test_fee_embedding_rung_cannot_be_captured_by_its_holder,
 ]
 
 
@@ -548,3 +575,4 @@ if __name__ == "__main__":
     p, f = run()
     print("%d passed, %d failed" % (p, f))
     sys.exit(1 if f else 0)
+

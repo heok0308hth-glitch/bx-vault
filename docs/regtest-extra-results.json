@@ -3,12 +3,12 @@
   {
    "name": "X1a tip = hc+142: delayed hot spend rejected",
    "ok": true,
-   "detail": "hc=355, tip=497, reason=non-BIP68-final"
+   "detail": "hc=111, tip=253, reason=non-BIP68-final"
   },
   {
    "name": "X1b tip = hc+143: delayed hot spend already accepted (mempool uses tip+1)",
    "ok": true,
-   "detail": "tip=498, allowed=True, reason=-"
+   "detail": "tip=254, allowed=True, reason=-"
   },
   {
    "name": "X2a v3 cold cancel can replace the thief's v2 hot spend",

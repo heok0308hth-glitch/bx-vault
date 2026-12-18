@@ -1,11 +1,12 @@
 """
 signet_e2e.py - the BX-Vault flow against the public Signet testnet.
 
-Why this file exists. `regtest_e2e*.py` prove what Bitcoin Core does when it is
-told to accept anything, because regtest is the one chain where
-`-acceptnonstdtxn` defaults to on. Signet runs the same node software with the
-standard policy it ships with, `tb1p` addresses, and a chain anybody can read
-with an HTTP GET. This file asks the questions regtest cannot answer:
+Why this file exists. `regtest_e2e*.py` prove what Bitcoin Core does on a chain
+we mine ourselves, where blocks are free and the node is ours. Signet runs the
+same node software with the standard policy it ships with (on Core 32.1
+`-acceptnonstdtxn` is off by default on every chain, regtest included),
+`tb1p` addresses, and a chain anybody can read with an HTTP GET. This file asks
+the questions regtest cannot answer:
 
     S0  do the network parameters match (hrp `tb`, P2A, a 1 sat/vB floor)?
     S1  does the note come out as a Signet `tb1p...` that a signet node accepts
@@ -32,9 +33,11 @@ is available, in this order of increasing cost:
     python3 signet_e2e.py --strict-node URL        # + coins and a miner, policy strict
 
 `--node` is a JSON-RPC URL with credentials inside, for example
-`http://btc:btc@127.0.0.1:38332`. Signet cannot mine locally: its per-block
-retarget hardens the target after block 1, so a `-signetchallenge` signet stalls
-at height 1 (measured; see docs/SIGNET_GUIDE.md). Coins therefore come from a
+`http://btc:btc@127.0.0.1:38332`. A local signet does not mine usefully with
+default RPC limits: at signet's powLimit (bits 1e0377ae) one block needs about
+4.8M hashes on average and `generatetoaddress` defaults to `maxtries` 1,000,000,
+so a `-signetchallenge` signet returned no blocks with the default call
+(measured; see docs/SIGNET_GUIDE.md). Coins therefore come from a
 faucet, and a faucet is a person pressing a button - this script never presses
 it. `--strict-node` exists for the one node that *can* mine with signet's policy:
 regtest started with `-acceptnonstdtxn=0`, which is the same validation and

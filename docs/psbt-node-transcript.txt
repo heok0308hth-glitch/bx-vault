@@ -14,7 +14,7 @@ BX-Vault PSBTs read by /Satoshi:32.1.0/
   ..  O1 walletprocesspsbt with a blank wallet
       complete=False on the same file that finalizepsbt completed. The stateless finalizer is the operator that has to work for a signature that arrives from another signer; a wallet that holds the key takes its own signing path.
   ok   P6 real note coinbase -> PSBT -> Core finalize -> mempool -> block
-      note 48016c8a94532efa...:0 at height 1909 (1220703 sat); Core finalize complete=True; testmempoolaccept allowed=True; confirmed as 67b5ac53d80ea601
+      note 4931f81295e2fd23...:0 at height 1 (5000000000 sat); Core finalize complete=True; testmempoolaccept allowed=True; confirmed as 20263a80da5ef4cc
 
 6/6 checks passed
 written: docs/psbt-node-results.json

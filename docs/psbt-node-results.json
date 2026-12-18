@@ -28,7 +28,7 @@
   {
    "name": "P6 real note coinbase -> PSBT -> Core finalize -> mempool -> block",
    "ok": true,
-   "detail": "note 48016c8a94532efa...:0 at height 1909 (1220703 sat); Core finalize complete=True; testmempoolaccept allowed=True; confirmed as 67b5ac53d80ea601"
+   "detail": "note 4931f81295e2fd23...:0 at height 1 (5000000000 sat); Core finalize complete=True; testmempoolaccept allowed=True; confirmed as 20263a80da5ef4cc"
   }
  ],
  "observations": [

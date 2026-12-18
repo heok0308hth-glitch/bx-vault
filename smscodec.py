@@ -197,7 +197,7 @@ for _layout in LAYOUTS.values():
 
 def fee_rate_for_code(code: int) -> int:
     """sat/vB for a 6-bit fee code. Integer only, so every implementation agrees.
-    0..63 maps to 1, 1, 1, 3, 4, 7, 10, 13, 16, ... 900, 930, 961, 993."""
+    0..63 maps to 1, 1, 1, 3, 4, 7, 9, 13, 16, ... 900, 931, 961, 993."""
     if not 0 <= code < 64:
         raise CodecError("fee_code out of range: %d" % code)
     return max(1, (code * code + 3) // 4)

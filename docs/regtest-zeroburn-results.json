@@ -26,7 +26,7 @@
    "detail": "cancel conf=1, child conf=1; child spends cancel:1 (the P2A anchor); output0=1,000,000 sat cold, child change=9,600 sat backup (backup UTXO 10,000 - 400 fee)"
   },
   {
-   "name": "Z3a three pre-signed SIGHASH_SINGLE|ANYONECANPAY cancels at 2/10/50 sat/vB: each is accepted and the higher one replaces the previous by BIP-125",
+   "name": "Z3a three pre-signed SIGHASH_ALL|ANYONECANPAY cancels at 2/10/50 sat/vB: each is accepted and the higher one replaces the previous by BIP-125",
    "ok": true,
    "detail": "tier 2.0 sat/vB fee 274 sat/137 vB allowed=True in mem=True; tier 10.0 sat/vB fee 1370 sat/137 vB allowed=True in mem=True; tier 50.0 sat/vB fee 6850 sat/137 vB allowed=True in mem=True; same note outpoint=True"
   },

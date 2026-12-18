@@ -8,8 +8,9 @@
 # The two nodes are there for two different reasons.
 #   core/data-signet  bitcoind -signet -signetchallenge=51, no peers. Signet
 #                     mode, signet addresses, signet policy - but no coins and no
-#                     mining (signet retargets every block, so a local chain
-#                     stalls at height 1). It can read and judge, not fund.
+#                     practical mining (default maxtries 1M is below the ~4.8M
+#                     hashes a signet block needs; a call must raise maxtries).
+#                     It can read and judge, not fund.
 #   core/data-strict  bitcoind -regtest -acceptnonstdtxn=0, which is the policy
 #                     signet runs. It can mine, so this is where the flow is
 #                     actually sent, mined and cancelled.

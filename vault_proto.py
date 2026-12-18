@@ -90,12 +90,18 @@ KEYS = KeyRing()
 D_DELAY = 144  # CSV delay in blocks; 144 blocks is about one day
 
 # nSequence of every pre-signed cancel: bit 31 is set, so BIP-68 is disabled
-# (the cold leaf has no CSV at all), and it is 0xFFFFFFFD rather than
-# 0xFFFFFFFF so the cancel signals BIP-125 replaceability. A tower that holds
-# the same ANYONECANPAY|ALL signature can then attach its own fee UTXO and
-# replace a lower-fee cancel already in a miner's mempool with no new cold
-# signature. SignalsOptInRBF requires every input to be <= 0xFFFFFFFD, so the
-# tower's own fee input carries the same sequence.
+# (the cold leaf has no CSV at all). 0xFFFFFFFD is the BIP-125 opt-in value,
+# kept for wallets and older nodes that still look at it. It is NOT what makes
+# the cancel replaceable on current nodes:
+#   * SignalsOptInRBF() is true when ANY input is <= 0xFFFFFFFD, not every
+#     input (src/util/rbf.cpp);
+#   * Bitcoin Core 28.0 made full RBF the default and later releases removed
+#     -mempoolfullrbf, so on Core 32.1 a conflicting transaction is considered
+#     for replacement whatever its sequences say (src/validation.cpp has no
+#     opt-in check);
+#   * every cancel here is v3 (TRUC, BIP-431), which is replaceable by rule.
+# On Core 32.1 a 0xFFFFFFFF cancel is replaced by a 0xFFFFFFFF higher-fee rung.
+# The thief's spend is replaceable in the same way, by the same rules.
 RBF_SEQUENCE = 0xFFFFFFFD
 
 
@@ -162,7 +168,7 @@ class VaultNote:
         internal key. Give the cold public key to put a real key path on the
         note: only the cold key can then use it, so the hot-key thief still
         pays for the delayed leaf, while the cold wallet's cancel / sweep is a
-        1-in/1-out key-path spend at 110.5 vB (111 vB) instead of 137 vB.
+        1-in/1-out key-path spend at 111 vB (444 WU) instead of 137 vB.
         """
         self.delay = delay
         self.hot_pks = list(hot_keys) if hot_keys else [KEYS.pk(KEYS.hot)]
@@ -386,9 +392,10 @@ def build_cancel(dep, fee_sats: int = 500, tower_fee_inputs: list[tuple[B.TxOut,
         valid. That is what makes a zero-fee pre-signed cancel distributable.
 
     The sequence defaults to RBF_SEQUENCE (0xFFFFFFFD): BIP-68 disabled (the
-    cold leaf has no CSV) and BIP-125 opt-in, so a second tower can attach a
-    larger fee UTXO and replace this transaction in the mempool with the same
-    cold signature. Pass 0xFFFFFFFF to reproduce the old non-RBF cancel.
+    cold leaf has no CSV) and the BIP-125 opt-in value. A second tower can
+    attach a larger fee UTXO and replace this transaction with the same cold
+    signature. 0xFFFFFFFF does not make it non-replaceable: the cancel is v3
+    (TRUC) and Core 28+ runs full RBF by default.
     """
     note = note or dep.get("note") or NOTE
     note_tx = dep["tx"]
@@ -404,9 +411,9 @@ def build_cancel(dep, fee_sats: int = 500, tower_fee_inputs: list[tuple[B.TxOut,
     cancel.inputs[0].witness = note.witness_cold(sig, ht)
 
     # When the tower attaches its own fee input, the cold signature must
-    # survive byte for byte. The tower's input also carries the RBF sequence:
-    # SignalsOptInRBF wants every input of a replaceable transaction <= 0xFFFFFFFD,
-    # so that this bumped cancel can be bumped again by another tower.
+    # survive byte for byte. The tower's input reuses the same sequence for
+    # uniformity; replaceability does not depend on it (one input <= 0xFFFFFFFD
+    # is enough for SignalsOptInRBF, and v3 / full RBF need none).
     if tower_fee_inputs:
         for (utxo, tower_sk) in tower_fee_inputs:
             prevs.append(utxo)
@@ -451,8 +458,9 @@ def _utxo_parts(utxo) -> tuple[bytes, int, int, bytes]:
 def build_single_cancel(dep, base_fee_sats: int = 0, sequence: int = RBF_SEQUENCE,
                         note: "VaultNote | None" = None, dest_spk: bytes | None = None,
                         anchor: bool = False, cold_sk: bytes | None = None,
-                        version: int = 3) -> B.Tx:
-    """Pre-signed cancel signed SIGHASH_SINGLE|ANYONECANPAY (0x83).
+                        version: int = 3, hash_type: int | None = None) -> B.Tx:
+    """Pre-signed single-input cancel: SIGHASH_SINGLE|ANYONECANPAY (0x83)
+    when it embeds no fee, SIGHASH_ALL|ANYONECANPAY (0x81) when it does.
 
     Input 0 is the note (cold leaf); output 0 is the cold return address and
     carries note_value - base_fee_sats. SIGHASH_SINGLE commits the signature to
@@ -471,9 +479,24 @@ def build_single_cancel(dep, base_fee_sats: int = 0, sequence: int = RBF_SEQUENC
     The sequence defaults to RBF_SEQUENCE (0xFFFFFFFD): BIP-68 off (the cold
     leaf has no CSV) and BIP-125 opt-in, so a higher-fee tower/rescuer version
     replaces a lower one.
+
+    hash_type: None means SIGHASH_SINGLE|ANYONECANPAY (0x83) for a 0-fee
+    cancel and SIGHASH_ALL|ANYONECANPAY (0x81) for one that embeds a fee
+    (base_fee_sats > 0). A 0x83 cancel with an embedded fee is a bearer
+    coupon for that fee - whoever holds the signed transaction can add its own
+    input and an output 1 that takes the embedded fee back, and the cold
+    signature stays valid (measured on Core 32.1: the 100 sat/vB rung, 13,700
+    sat, became a 0.1 sat/vB cancel plus 13,676 sat to the holder, and mined).
+    0x81 fixes the output set, so anyone may still add fee inputs but nobody
+    can take fee out. Pass hash_type=0x83 explicitly to get the old
+    behaviour.
     """
     note = note or dep.get("note") or NOTE
     cold_sk = cold_sk or KEYS.cold
+    if hash_type is None:
+        hash_type = SIGHASH_SINGLE_ANYONECANPAY if base_fee_sats == 0 else (B.SIGHASH_ALL | B.SIGHASH_ANYONECANPAY)
+    if hash_type not in (SIGHASH_SINGLE_ANYONECANPAY, B.SIGHASH_ALL | B.SIGHASH_ANYONECANPAY):
+        raise ValueError("cancel hash_type must be 0x83 or 0x81")
     if base_fee_sats < 0:
         raise ValueError("base_fee_sats cannot be negative")
     if anchor and base_fee_sats != 0:
@@ -488,7 +511,7 @@ def build_single_cancel(dep, base_fee_sats: int = 0, sequence: int = RBF_SEQUENC
         outs.append(B.TxOut(0, B.p2a_spk()))
     cancel = spend_one(dep["tx"], 0, outs, sequence=sequence, version=version)
     prevs = [B.TxOut(dep["note_value"], note.spk)]
-    ht = SIGHASH_SINGLE_ANYONECANPAY
+    ht = hash_type
     sig = sign_tapscript_leaf(cancel, 0, prevs, cold_sk, note.leaves[1], hash_type=ht)
     cancel.inputs[0].witness = note.witness_cold(sig, ht)
     cancel._prevouts = prevs
@@ -555,15 +578,21 @@ def attach_tower_fee_with_change(single_cancel_tx: B.Tx, tower_utxo, fee_sats: i
 
 def build_tiered_cancels(dep, fee_rates=(1, 5, 20, 100), note: "VaultNote | None" = None,
                          dest_spk: bytes | None = None, sequence: int = RBF_SEQUENCE,
-                         cold_sk: bytes | None = None) -> list[dict]:
+                         cold_sk: bytes | None = None,
+                         hash_type: int = B.SIGHASH_ALL | B.SIGHASH_ANYONECANPAY) -> list[dict]:
     """A ladder of pre-signed cancels, one per fee rate (sat/vB).
 
-    Each rung is a full 1-in/1-out SIGHASH_SINGLE|ANYONECANPAY cancel that
-    embeds ceil(rate * vsize) sat of fee, all signed at deposit time over the
-    same note outpoint with nSequence 0xFFFFFFFD. Only one can confirm; a
-    higher rung replaces a lower one in the mempool by BIP-125, so when the
-    towers are unreachable the cold/backup wallet can walk the ladder up
-    without the cold key being online.
+    Each rung is a full 1-in/1-out cancel that embeds ceil(rate * vsize) sat
+    of fee, all signed at deposit time over the same note outpoint with
+    nSequence 0xFFFFFFFD. Only one can confirm; a higher rung replaces a lower
+    one in the mempool, so when the towers are unreachable the cold/backup
+    wallet can walk the ladder up without the cold key being online.
+
+    Rungs are signed SIGHASH_ALL|ANYONECANPAY (0x81) by default, not 0x83.
+    With 0x83 the embedded fee is not bound to the miner: whoever holds a rung
+    can append input 1 + output 1 and keep the rung's fee (measured on Core
+    32.1). 0x81 keeps the size (137 vB) and the "anyone can add a fee input"
+    property, and removes the capture. hash_type=0x83 restores the old ladder.
     """
     import math
     out = []
@@ -575,7 +604,8 @@ def build_tiered_cancels(dep, fee_rates=(1, 5, 20, 100), note: "VaultNote | None
         tx = None
         for _ in range(5):
             tx = build_single_cancel(dep, base_fee_sats=fee, sequence=sequence, note=note,
-                                     dest_spk=dest_spk, cold_sk=cold_sk, anchor=False)
+                                     dest_spk=dest_spk, cold_sk=cold_sk, anchor=False,
+                                     hash_type=hash_type)
             need = max(1, int(math.ceil(rate * tx.vsize())))
             if need == fee:
                 break
@@ -649,7 +679,7 @@ def build_keypath_cancel(dep, fee_sats: int = 500, sequence: int = RBF_SEQUENCE,
                          note: "VaultNote | None" = None, cold_sk: bytes | None = None,
                          dest_spk: bytes | None = None,
                          hash_type: int = B.SIGHASH_DEFAULT) -> B.Tx:
-    """The light 1-in/1-out key-path cancel (110.5 vB, 111 vB).
+    """The light 1-in/1-out key-path cancel (444 WU = 111 vB).
 
     Only a note built with keypath_key=<the cold public key> has this path.
     The internal key is then the cold key (not NUMS), so the cold wallet
@@ -657,7 +687,12 @@ def build_keypath_cancel(dep, fee_sats: int = 500, sequence: int = RBF_SEQUENCE,
     one 64-byte signature, no anchor output. The hot-key thief still cannot
     use the key path and must pay for the delayed hot leaf, which is why f*
     drops (111/138 = 0.804 for 1-of-1, 111/163 = 0.681 for 2-of-2,
-    111/188 = 0.590 for 3-of-3).
+    111/188 = 0.590 for 3-of-3; 111/187 = 0.594 if the thief signs
+    with SIGHASH_DEFAULT, which saves 3 WU on three signatures).
+
+    f* only describes a race in which the cancel's fee can still be chosen
+    out of the note at broadcast time, i.e. the cold key is online to sign
+    it then. A pre-signed key-path cancel has its fee fixed at signing time.
     """
     note = note or dep.get("note") or NOTE
     cold_sk = cold_sk or KEYS.cold
@@ -776,11 +811,21 @@ def scenario_preemption():
 # 9. S3: pinning, before and after TRUC (policy simulator)
 # ======================================================================================
 
-# Bitcoin Core default policy constants
-MAX_ANCESTORS = 25
-MAX_DESCENDANTS = 25
-DESCENDANT_SIZE_LIMIT = 101_000  # vB, the "sane" descendant size limit
-MIN_RELAY_FEERATE = 1.0  # sat/vB
+# Policy constants of the model below. These are the PRE-31 defaults
+# (Core <= 29 for the feerate, Core <= 30 for the limits). Bitcoin
+# Core 30.0 lowered -minrelaytxfee and -incrementalrelayfee to 0.1 sat/vB, and
+# 31.0 replaced the ancestor/descendant limits with cluster limits (64 tx,
+# 101 kvB), removed the CPFP carve-out and judges RBF by the feerate diagram
+# (doc/release-notes/release-notes-30.0.md, -31.0.md). The simulator is kept
+# as a model of the old rules; what Core 32.1 actually does is measured on a
+# node in regtest_e2e_extra.py (X3) and in the post-maturity fee measurements.
+MAX_ANCESTORS = 25        # Core <= 30; deprecated in 31 (wallet-only)
+MAX_DESCENDANTS = 25      # Core <= 30; deprecated in 31
+DESCENDANT_SIZE_LIMIT = 101_000  # vB; Core 31+: cluster size limit 101 kvB
+MIN_RELAY_FEERATE = 1.0  # sat/vB; Core 30+: 0.1 sat/vB
+CORE32_MIN_RELAY_FEERATE = 0.1   # sat/vB, policy.h DEFAULT_MIN_RELAY_TX_FEE = 100 sat/kvB
+CORE32_CLUSTER_COUNT = 64        # policy.h DEFAULT_CLUSTER_LIMIT
+CORE32_CLUSTER_KVB = 101         # policy.h DEFAULT_CLUSTER_SIZE_LIMIT_KVB
 TRUC_ANCESTOR_LIMIT = 2
 TRUC_DESCENDANT_LIMIT = 2
 TRUC_MAX_VSIZE = 10_000
@@ -1542,7 +1587,8 @@ def scenario_zero_burn():
     # ---- tiered pre-signed ladder ----
     tiers = build_tiered_cancels(dep, fee_rates=[1, 5, 20, 100])
     tier_rows = []
-    print("  pre-signed fee ladder (all signed at deposit, same note outpoint, nSequence 0xFFFFFFFD):")
+    print("  pre-signed fee ladder (all signed at deposit, same note outpoint, nSequence 0xFFFFFFFD, "
+          "SIGHASH_ALL|ANYONECANPAY so the embedded fee cannot be redirected):")
     for t in tiers:
         row = {k: t[k] for k in ("fee_rate", "fee_sats", "vsize", "effective_feerate", "self_verify")}
         tier_rows.append(row)
@@ -1552,6 +1598,7 @@ def scenario_zero_burn():
     assert [t["fee_sats"] for t in tiers] == sorted(t["fee_sats"] for t in tiers)
     assert len({(t["tx"].inputs[0].prev_txid, t["tx"].inputs[0].prev_vout) for t in tiers}) == 1
     assert all(t["tx"].inputs[0].sequence == RBF_SEQUENCE for t in tiers)
+    assert all(t["tx"].inputs[0].witness[0][-1] == B.SIGHASH_ALL | B.SIGHASH_ANYONECANPAY for t in tiers)
 
     # ---- no-tower self rescue: 1P1C [cancel(0-fee, P2A 0), child(anchor + backup UTXO)] ----
     backup_sk = KEYS.fees[2]

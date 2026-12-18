@@ -1,8 +1,8 @@
 Bitcoin Core: /Satoshi:32.1.0/
   OK X1a tip = hc+142: delayed hot spend rejected
-      hc=355, tip=497, reason=non-BIP68-final
+      hc=111, tip=253, reason=non-BIP68-final
   OK X1b tip = hc+143: delayed hot spend already accepted (mempool uses tip+1)
-      tip=498, allowed=True, reason=-
+      tip=254, allowed=True, reason=-
   OK X2a v3 cold cancel can replace the thief's v2 hot spend
       thief fee 2000 sat (138 vB); smallest accepted cancel fee = 2014 sat (137 vB)
   OK X2b after broadcast the cancel replaced the thief spend

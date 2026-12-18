@@ -382,7 +382,7 @@ def test_profile_maintenance_cost_drops_with_longer_refresh_and_batching():
 
 def test_single_stage_cancels_support_tower_change_and_no_tower_self_rescue():
     chain = chain_of(1, anchor=0)
-    cans = RC.build_single_stage_cancels(chain, fee_sats=500)
+    cans = RC.build_single_stage_cancels(chain, fee_sats=0)
     c = cans[0]
     assert c["hash_type"] == V.SIGHASH_SINGLE_ANYONECANPAY == 0x83
     assert c["self_verify"] and c["tx"].inputs[0].witness[0][-1] == 0x83
@@ -392,8 +392,15 @@ def test_single_stage_cancels_support_tower_change_and_no_tower_self_rescue():
     tx, prevs = RC.attach_tower_fee_with_change(c["tx"], utxo, 2_000, tower_spk, tower_sk)
     assert B.verify_p2tr(tx, 0, prevs) and B.verify_p2tr(tx, 1, prevs)
     assert tx.inputs[0].witness[0] == c["tx"].inputs[0].witness[0]
-    assert tx.outputs[0].value == 999_500 and tx.outputs[1].value == 8_000
-    assert 1_000_000 + 10_000 - sum(o.value for o in tx.outputs) == 2_500
+    assert tx.outputs[0].value == 1_000_000 and tx.outputs[1].value == 8_000
+    assert 1_000_000 + 10_000 - sum(o.value for o in tx.outputs) == 2_000
+    # a 0x83 cancel with an embedded fee is capturable by its holder, so refused
+    try:
+        RC.build_single_stage_cancels(chain, fee_sats=500)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a fee-bearing 0x83 stage cancel was accepted")
 
     backup_sk = V.KEYS.fees[2]
     backup_spk = B.p2tr_scriptpubkey(B.taproot_tweak(B.xonly_pubkey(backup_sk), None)[0])

@@ -1,0 +1,6 @@
+  OK F2 capture of the fixed (0x81) 100 sat/vB rung is refused by Core 32.1
+      {'hash_type': '0x81', 'allowed': False, 'reject': 'mempool-script-verify-flag-failed (Invalid Schnorr signature)'}
+  OK F1 the fixed 0x81 rung itself is accepted and mined as signed
+      {'fee_sat': 13700, 'vsize': 137, 'confirmations': 1, 'cold_output': 986300}
+
+2/2 fix checks

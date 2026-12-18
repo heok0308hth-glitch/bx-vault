@@ -53,8 +53,8 @@ thief pay for every hot key.
 Three decisions follow from the measurements below.
 
 **The delay sits on the hot leaf only.** If the thief had a key path, his
-spend would be 110.5 vB against the cancel's 137 vB and no bid could win
-(`f* = 1.24`). With the delay on the hot leaf and a NUMS internal key, the thief
+spend would be 111 vB against the cancel's 137 vB and no bid could win
+(`f* = 1.23`). With the delay on the hot leaf and a NUMS internal key, the thief
 pays for his own branch: 138 vB against 137 vB, so `f* = 0.993`, and a defender
 willing to burn 99.3% of the note wins at equal total fee. That is still not a
 defence, because the thief picks his own shape after the cancel is signed (S8
@@ -64,6 +64,19 @@ lowers `f*` to 0.840, and 3-of-3 plus the key-path cold cancel reaches 0.590
 earlier version called the 1.24 case "Revault-shaped"; it is not,
 because Revault's manager spend is a P2WSH script with a CSV.
 
+> **Correction (2026-12-18).** `f*` compares the vsize of the cancel with the
+> vsize of the theft, which is only the price of winning if the defender can
+> sign a fresh cancel at any fee when the theft appears, i.e. the cold key is
+> online. The cancels this repository ships are pre-signed with the fee fixed at
+> signing (the ladder tops out at 13,700 sat). Raising the bid later needs
+> outside money. Measured on Bitcoin Core 32.1 after the note matures, against a
+> 138-vB theft at 20 sat/vB (2,760 sat): the 238-vB tower shape needs 4,754 sat
+> (`f*` = 1.722) and the 303-vB self-rescue package needs 6,051 sat (`f*` =
+> 2.192). Core replaces by feerate diagram in weight units (the theft is 551 WU,
+> the tower cancel 949 WU, the package 1,208 WU), which is why each minimum is a
+> few satoshis below 20 sat/vB times the vsize. With the shipped shapes the
+> defender pays more than the thief, not 59-99% of the note.
+
 **The delay counts from confirmation.** Once a note is older than the delay,
 the hot leaf can be spent at once, with no warning. The delay protects a note
 only while it is younger than the delay; after that, safety depends on sweeping
@@ -71,7 +84,7 @@ or refreshing in time. Both go through the cold leaf, so in the plain shape they
 need the cold key - which is why the refresh chain below exists.
 
 **The internal key is NUMS.** With a real internal key the thief spends through
-the key path and gets the 110.5 vB advantage back. Burning the key path forces
+the key path and gets the 111 vB advantage back. Burning the key path forces
 every spend, his included, through a script leaf.
 
 **The cold path is not a child of the hot path.** There is no unvault step: the
@@ -80,9 +93,12 @@ One signature, one transaction, one input. And because that signature is
 `SIGHASH_ANYONECANPAY|ALL`, a tower can attach its own UTXO to raise the fee
 without invalidating it, which means the cancel can be distributed at zero fee.
 Revault's cancel and emergency transactions used the same flag. The cancel's
-nSequence is `0xFFFFFFFD` (BIP-68 off because the cold leaf has no CSV, BIP-125
-opt-in), so a second tower can replace a low-fee cancel with a higher-fee one
-and the same cold signature (Hardening 2).
+nSequence is `0xFFFFFFFD` (BIP-68 off because the cold leaf has no CSV). Core
+28 made full RBF the default, so on Core 32.1 the sequence is not what makes
+the cancel replaceable: a `0xFFFFFFFF` transaction is replaced just the same
+(measured: a v2 spend and a v3 cancel with final sequences were both replaced).
+A second tower can replace a low-fee cancel with a higher-fee one and the same
+cold signature (Hardening 2).
 
 The float is separate: a voucher output spendable by the hot key alone, capped
 at 1% of the note. A stolen hot key loses the float and nothing else while
@@ -230,8 +246,9 @@ verified.
 than against itself: BIP-340 19/19 (including 8 byte-exact signature
 reproductions), BIP-341 scriptPubKey 7/7, key-path sigMsg and sighash 7/7,
 witness bytes 7/7, plus tree and control-block consistency, 66/66 in all.
-`tests/run_tests.py` runs it together with both test modules: 102/102 (codec 26,
-vault 16, refresh 30, psbt 30, plus the vectors and the conformance set).
+`tests/run_tests.py` runs them together with the codec, vault, refresh and psbt
+suites and the conformance set: 111/111 (codec 28, vault 22, refresh 31, psbt 30),
+with the 66 vectors and the 7 conformance cases also passing.
 
 `tests/test_conformance.py` checks the five taproot rules a verifier written
 from the same code as the signer gets wrong: a 65-byte key-path signature with
@@ -320,11 +337,16 @@ Two things signet changed, both measured on Core 32.1 and both kept in the code:
   the kit found takes one transaction. A tower on public signet therefore needs
   RPC access, not HTTP.
 
-Signet also cannot be mined locally, which is why the last tier runs on
-`bitcoind -regtest -acceptnonstdtxn=0` - the policy signet uses, with a chain that
-can be mined. `bitcoind -signet -signetchallenge=51` mines block 1 and then
-nothing: signet retargets every block from the previous one, so a local chain
-hardens until it needs real work, and `setmocktime` is regtest-only. A local
+A local custom signet can be mined, but slowly: `bitcoind -signet
+-signetchallenge=51` needs about 4.8M hashes per block at signet's `powLimit`
+(`bits 1e0377ae`), more than `generatetoaddress`'s default `maxtries` of 1M, so
+with the default `generatetoaddress 1 <addr>` and `generatetoaddress 101 <addr>`
+both returned `[]` (0.17 s each, Core 32.1). `generatetoaddress 20 <addr>
+100000000` mined 18 blocks in 16.8 s (`maxtries` is shared by the whole call),
+with `bits` unchanged (signet retargets every 2016 blocks like mainnet, not
+every block). The last tier still runs on
+`bitcoind -regtest -acceptnonstdtxn=0` because regtest is faster and
+`setmocktime` is regtest-only. A local
 signet is a read-only oracle, and the coins on the public chain need one faucet
 press: `python3 signet_e2e.py --fund-txid <txid> --wait 900` is that step.
 
@@ -433,7 +455,8 @@ fee 9750 sat = 50.0 sat/vB, with the *same* cold signature, and
 evicted); the replacement mines and returns 999,500 sat of the 1,000,000-sat
 note to the cold wallet. Core 32.1's `getmempoolentry` no longer prints a
 `bip125-replaceable` field; the successful replacement is the node's answer,
-and the input sequences are checked as the opt-in condition.
+and the replacement is not evidence of the opt-in sequence, since Core 32.1
+replaces non-signalling transactions too (full RBF).
 
 **(c) Availability.** K independent towers hold the identical pre-signed C_i and
 do not have to agree; the vault is unprotected only if all K are unreachable
@@ -472,8 +495,9 @@ recipient_tag(script_pubkey, epoch_salt=b"") -> uint32
 ```
 
 The blob size did not change: payload 16 B + BIP-340 signature 64 B = 80 B,
-`bx1:` + base64url = 111 characters, same 128-bit layout in v1 and v2 (the
-field's meaning changed, not its width). `expand_tx` resolves
+`bx1:` + base64url = 111 characters, same 128-bit payload in v1 and v2 (the
+field widths differ: v2 narrows `pos_in_block` from 22 to 16 bits and adds a
+6-bit `fee_code`). `expand_tx` resolves
 `directory.script_for(recipient)` and checks `recipient_tag(spk, salt) ==
 payload["recipient"]` **before** building the transaction; `sign`, `verify`,
 `build_signed_tx` and `decode_text` all go through it. A directory that maps
@@ -503,7 +527,7 @@ change-address reuse are unchanged.
 ### Round 4: the three limits pushed one step further
 
 **(a) The tower no longer burns its UTXO - `SIGHASH_SINGLE|ANYONECANPAY`.**
-`build_single_cancel()` signs the cold leaf with 0x83: input 0 is the note,
+`build_single_cancel()` with no embedded fee signs the cold leaf with 0x83: input 0 is the note,
 output 0 is the cold return (`value - base_fee`), and the signature commits to
 that output only (the output at input 0's index) and to input 0 only.
 `attach_tower_fee_with_change()` appends the tower's (or any rescuer's) UTXO as
@@ -521,10 +545,15 @@ anchor plus one of its own UTXOs in a v3 child (153 vB, 41 vB of it the anchor
 input). On Core 32.1 the cancel alone is refused (min relay fee), the 1P1C
 package [cancel, child] is accepted (303 vB, 400 sat = 1.32 sat/vB), mines,
 and returns the full note to cold with 9,600 sat change to the backup key (Z2).
-`build_tiered_cancels(fee_rates=[...])` pre-signs a ladder of 0x83 cancels at
-deposit time (137 vB each: 1/5/20/100 sat/vB = 137/685/2,740/13,700 sat); at
-2/10/50 sat/vB each rung replaced the previous by BIP-125 and the top one
-confirmed (Z3).
+`build_tiered_cancels(fee_rates=[...])` pre-signs a ladder of cancels at
+deposit time. They are now signed `SIGHASH_ALL|ANYONECANPAY` (0x81): a 0x83 rung
+with its fee inside lets whoever holds it add an input and a change output and
+keep the fee (measured on Core 32.1: 13,676 of 13,700 sat taken, the cancel left
+at 0.1008 sat/vB, accepted and mined). `SIGHASH_ALL` fixes the output set, so an
+added fee input can only raise the fee. The 0-fee single cancel used for tower
+change stays 0x83, where no fee is there to take. The ladder rungs are 137 vB
+each: 1/5/20/100 sat/vB = 137/685/2,740/13,700 sat; at 2/10/50 sat/vB each rung
+replaced the previous by BIP-125 and the top one confirmed (Z3).
 
 What remains: the burn is gone, the fee is not - a tower still spends real
 sats, and if every tower is down *and* the user's cold/backup wallet is offline
@@ -539,7 +568,7 @@ now generalises to any k keys (`<delay> OP_CSV OP_DROP <k1> OP_CHECKSIGVERIFY ..
 <kk> OP_CHECKSIG`), and `VaultNote(keypath_key=...)` can put the cold key in the
 internal key instead of NUMS. The thief has no cold key, so he still pays for
 the delayed leaf: 138 vB (1-of-1), 163 vB (2-of-2), 188 vB (3-of-3). The cold
-key-path spend is one 64-byte signature, 1-in/1-out: 110.5 vB (111 vB
+key-path spend is one 64-byte signature, 1-in/1-out: 111 vB (444 WU,
 measured), so `f*` = 0.804 / 0.681 / **0.590** against those theft shapes,
 versus 0.993 / 0.840 / 0.729 with the 137-vB cold-leaf cancel (S14). On Core
 32.1 the 3-of-3 leaf refuses two signatures and a wrong third key by the script
@@ -840,7 +869,7 @@ python3 refresh_chain.py       # S9 + S12: the pre-signed refresh chain, profile
                                #         batched child, multi-tower escalation, zero-burn (offline)
 python3 psbt_export.py         # the deposit, cancel, refresh and voucher PSBTs
 python3 smscodec.py            # sign a payment, print the SMS, verify it back
-python3 tests/run_tests.py     # everything: codec, vault, refresh, psbt, vectors (110/110)
+python3 tests/run_tests.py     # everything: codec, vault, refresh, psbt, vectors (111/111)
 python3 demo/gen_expect.py     # rewrite the demo's expectation block from Python
 python3 demo/check_demo_js.py  # the demo page, headless (needs the quickjs package)
 ```
@@ -850,28 +879,18 @@ queries mempool.space for fees, mempool depth and the chain tip, and submits a
 cancel to a signet node to confirm it parses (a missing-input error is the pass
 condition there).
 
-`regtest_e2e.py` needs a node:
+The regtest scripts need Bitcoin Core 32.1 under `core/bitcoin-32.1`:
 
 ```bash
 mkdir -p core && cd core
 curl -sSLO https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-x86_64-linux-gnu.tar.gz
 tar xzf bitcoin-32.1-x86_64-linux-gnu.tar.gz
-mkdir -p data
-./bitcoin-32.1/bin/bitcoind -regtest -datadir=$PWD/data \
-  -rpcuser=btc -rpcpassword=btc -fallbackfee=0.0002 -txindex=1 -daemon
 cd ..
-sh run_regtest.sh regtest_e2e.py regtest_e2e_extra.py regtest_e2e_refresh.py psbt_node_check.py
-                               # 15/15, 6/6, 13/13 and 6/6 on one fresh node,
-                               # each transcript kept in docs/
-python3 regtest_e2e_y9.py      # 8/8   Y9: 0-sat ephemeral-dust anchor, refresh margin
-                               #        and per-block child bump, BIP-68 stage spacing
-                               #        (its own node: its heights are absolute)
-python3 regtest_e2e_hardening.py  # 13/13 H1-H3: 2-of-2 hot leaf, 7d/14d profiles,
-                               #        batched child, multi-tower BIP-125 escalation
-                               #        (its own node: it mines past block 4,000)
-sh run_regtest.sh regtest_e2e_zeroburn.py  # 13/13 Z1-Z3, K1: 0x83 cancel with tower
-                               #        change, BIP-125 replacement, no-tower CPFP self
-                               #        rescue, fee ladder, 3-of-3 leaf + key-path cancel
+sh run_regtest.sh regtest_e2e.py regtest_e2e_extra.py regtest_e2e_refresh.py \
+                 regtest_e2e_y9.py psbt_node_check.py regtest_e2e_hardening.py \
+                 regtest_e2e_zeroburn.py
+                               # 15/15, 6/6, 13/13, 8/8, 6/6, 13/13, 13/13 = 74/74
+                               # each script gets its own fresh node (FRESH=1)
 python3 make_summary.py        # docs/regtest-fixed3-results.json (74/74), docs/signet-check-results.json
 ```
 
@@ -885,8 +904,10 @@ python3 signet_e2e.py --node http://btc:btc@127.0.0.1:38332   # + a signet-mode 
 python3 signet_e2e.py --fund-txid <faucet txid> --wait 900    # + public signet coins
 ```
 
-Each script wants a fresh regtest datadir; `run_regtest.sh` starts a node,
-runs the scripts it is given in order and stops it again.
+Each script wants a fresh regtest datadir; `run_regtest.sh` starts a fresh node
+per script by default (`FRESH=1`), copies `core/bitcoin.conf.example` to
+`core/bitcoin.conf` when that is missing, and exits with the number of scripts
+that failed.
 
 ## Files
 
@@ -895,8 +916,8 @@ btclib_min.py        secp256k1, BIP-340, BIP-341, BIP-342, BIP-350, transactions
 test_vectors.py      harness for the official vectors
 vault_proto.py       the note, the float, the scenarios, the policy model,
                      VAULT_PROFILES / maintenance_cost(), the k-of-k hot leaf,
-                     0x83 single cancels, tower change, tiered ladder, self-rescue,
-                     build_keypath_cancel() (110.5-vB key-path cold cancel)
+                     0x83 zero-fee single cancel, tower change, 0x81 tiered ladder, self-rescue,
+                     build_keypath_cancel() (111-vB key-path cold cancel)
 refresh_chain.py     the pre-signed refresh chain, the 1P1C push, chain_horizon(),
                      refresh_deadline(), the BIP-68 stage spacing and the tower rule,
                      build_batched_child(), build_tower_cancel(), tower_availability(),
@@ -917,8 +938,8 @@ regtest_e2e_refresh.py  the refresh chain on a real node (Y0-Y8)
 regtest_e2e_y9.py    Y9 on a real node: 0-sat anchor, bump ladder, BIP-68 spacing
 regtest_e2e_hardening.py  2-of-2 hot leaf, long-delay profiles, batched child,
                      multi-tower BIP-125 escalation on a real node (H1-H3)
-regtest_e2e_zeroburn.py  0x83 single cancel with tower change, no-tower CPFP
-                     self rescue, fee ladder, 3-of-3 leaf + key-path cancel (Z1-Z3, K1)
+regtest_e2e_zeroburn.py  0x83 zero-fee single cancel with tower change, no-tower CPFP
+                     self rescue, 0x81 fee ladder, 3-of-3 leaf + key-path cancel (Z1-Z3, K1)
 regtest_diag_probe.py  the two policy questions asked before the design (P1-P3)
 make_summary.py      collects docs/*.json into the two summary files
 demo/                bx_vault_demo.html (the timetable, one file, no server),
@@ -941,7 +962,7 @@ docs/                regtest transcripts and result files
 * [BIP-174, PSBT](https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki),
   [BIP-371, Taproot fields for PSBT](https://github.com/bitcoin/bips/blob/master/bip-0371.mediawiki)
 * [BIP-431, Topology Restrictions for Pinning](https://github.com/bitcoin/bips/blob/master/bip-0431.mediawiki)
-* [BIP-433, Pay to Anchor](https://github.com/bitcoin/bips/pull/1982)
+* [BIP-433, Pay to Anchor](https://github.com/bitcoin/bips/blob/master/bip-0433.mediawiki) (merged; discussion in [bips#1982](https://github.com/bitcoin/bips/pull/1982))
 * [Bitcoin Optech: package relay](https://bitcoinops.org/en/topics/package-relay/),
   [vaults](https://bitcoinops.org/en/topics/vaults/)
 * [The unsuitability of pre-signed transactions for vaults](https://delvingbitcoin.org/t/the-unsuitability-of-presigned-transactions-for-vaults/113)

@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-18 08:40:04",
+ "generated_at": "2026-12-18 22:35:22",
  "core_version": "/Satoshi:32.1.0/",
  "what_this_is": "the fixed3 re-run plus the zero-burn/keypath round: every hardening claim checked against Bitcoin Core 32.1",
  "regtest_runs": {
@@ -130,7 +130,7 @@
    "exit": 0,
    "tail": [
     "==============================================================================",
-    "110 checks passed, 0 failed",
+    "111 checks passed, 0 failed",
     "=============================================================================="
    ],
    "transcript": "docs/offline-tests-transcript.txt"
@@ -145,5 +145,5 @@
    "transcript": "docs/demo-check-transcript.txt"
   }
  },
- "how_the_node_was_run": "Core 32.1.0 regtest with the node's default settings; its policy is the standard one, measured rather than assumed: regtest_diag_dust.py offers a 294-sat output and the node refuses it with \"dust, tx with dust output must be 0-fee\" (docs/regtest-diag-dust.json). regtest_e2e.py, regtest_e2e_extra.py, regtest_e2e_refresh.py and psbt_node_check.py ran in one fresh data directory, in that order (./run_regtest.sh ...); regtest_e2e_y9.py, regtest_e2e_hardening.py and regtest_e2e_zeroburn.py each ran in their own fresh data directory because their heights are computed from their own start and the hardening run mines past 4,000 blocks (regtest subsidies halve every 150 blocks). Every script writes its own result file and run_regtest.sh keeps its transcript next to it."
+ "how_the_node_was_run": "Core 32.1.0 regtest with the node's default settings; its policy is the standard one, measured rather than assumed: regtest_diag_dust.py offers a 294-sat output and the node refuses it with \"dust, tx with dust output must be 0-fee\" (docs/regtest-diag-dust.json). Every script ran in its own fresh data directory (run_regtest.sh FRESH=1 default). Sharing one node over a long batch fails: regtest halves the subsidy every 150 blocks, so the later scripts build coinbase spends with negative outputs (bad-txns-vout-negative). Every script writes its own result file and run_regtest.sh keeps its transcript next to it."
 }

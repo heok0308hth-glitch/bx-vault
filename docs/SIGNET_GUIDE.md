@@ -7,12 +7,14 @@ does not, and the four things signet changed about the design.
 
 ## Why signet, when regtest already passes
 
-Regtest is the one chain where Bitcoin Core's `-acceptnonstdtxn` defaults to on.
-"Accepted" there means consensus, not policy. Signet runs the policy the node
+On Bitcoin Core 32.1 `-acceptnonstdtxn` defaults to off on every chain, regtest
+included (`DEFAULT_ACCEPT_NON_STD_TXN = false`, `src/kernel/mempool_options.h`;
+regtest's default changed in v0.19). With `-acceptnonstdtxn=1` set by hand,
+"accepted" means consensus, not policy. Signet runs the policy the node
 ships with, uses `tb1p` addresses, and its chain can be read with a plain HTTP
 GET. That is enough to catch a class of mistake regtest cannot:
 
-| | regtest (`-acceptnonstdtxn=1`) | signet policy (`-acceptnonstdtxn=0`) |
+| | regtest with `-acceptnonstdtxn=1` set explicitly | default policy (`-acceptnonstdtxn=0`, any chain) |
 |---|---|---|
 | deposit with a **0-sat** P2A anchor | relayed, mined | **`dust`** - refused |
 | deposit with a **240-sat** P2A anchor | relayed, mined | accepted |
@@ -62,13 +64,18 @@ is accepted and mined; and the delayed-hot spend is refused as `non-BIP68-final`
 
 ## What signet cannot do, measured
 
-**Signet cannot be mined locally.** `bitcoind -signet -signetchallenge=51`
-(`OP_TRUE`, so any block satisfies the challenge) mines block 1 and then stops:
-`generatetoaddress 101` returned `[]`, twice, at every height tried. Signet
-retargets every block from the previous one, so a chain that is mined faster than
-one block per ten minutes hardens until it needs real proof of work. There is no
-`setmocktime` outside regtest either (`setmocktime is for regression testing
-(-regtest mode) only`). A local signet is a read-only oracle.
+**A local signet mines slowly, not never.** `bitcoind -signet -signetchallenge=51`
+(`OP_TRUE`, so any block satisfies the challenge) mined nothing with the default
+settings on Core 32.1: both `generatetoaddress 1 <addr>` and
+`generatetoaddress 101 <addr>` returned `[]` in 0.17 s. The cause is `maxtries`,
+not retargeting: signet's `powLimit` (`bits 1e0377ae`) needs about 4.8M hashes
+per block on average, and the default `maxtries` is 1,000,000. With
+`generatetoaddress 20 <addr> 100000000` Core 32.1 mined 18 blocks in 16.8 s
+(`maxtries` is shared by the whole call) and `bits` stayed `1e0377ae`; signet
+retargets every 2016 blocks like mainnet (`fPowNoRetargeting = false`, two-week
+timespan). There is no `setmocktime`
+outside regtest (`setmocktime is for regression testing (-regtest mode) only`),
+which is the real reason tier C stays on regtest.
 
 **Signet has no coins without a faucet, and a faucet is a person.** Checked
 read-only, no form touched: mempool.space's signet faucet answers (a 3 kB
